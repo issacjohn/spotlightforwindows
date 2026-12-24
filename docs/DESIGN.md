@@ -50,7 +50,7 @@ Semantic status colors: danger `#ff6b6b` / `#c0392b` with a 12% tint, success `#
 ## Iconography & imagery
 
 - All interface icons are Lucide SVG strokes (`lucide-react`), 14–18 px in controls, 34 px inside 10 px glyph tiles.
-- App results use generated monogram tiles (deterministic gradient palette) since Start Menu apps don't expose icons synchronously.
+- App results show the real Windows icon, resolved lazily from the shell (`SHCreateItemFromParsingName` ? `IShellItemImageFactory`, 64 px PNG) and cached per session. The deterministic monogram tile appears instantly while an icon loads and stays as the fallback for items without a usable icon.
 - Emoji glyphs appear only as **content** in the Emoji Picker and emoji previews — never as structural UI icons.
 - One illustration exists: the logo mark. No stock art, no clip-art, no emoji bullets.
 
@@ -93,4 +93,5 @@ Semantic status colors: danger `#ff6b6b` / `#c0392b` with a 12% tint, success `#
 5. Snackbar/toast only lives 2.3 s and sits above the footer, keeping the preview pane clear of transient UI.
 6. Search precision: pure scattered-subsequence matches made apps/commands/windows noisy, and loose Rust file subsequences surfaced unrelated downloads above exact commands. App/command/snippet/quicklink/window matches now require a real substring/prefix hit, file tokens are scored by name boundaries and path matches, and command sections are ordered by their best match.
 7. Update checks originally let `curl.exe` flash a console which stole focus and hid the launcher. All background helper processes now run with `CREATE_NO_WINDOW`, and update installation hands off after the app exits so the installer never races a running instance.
-8. Win+Space reliability: if an external keyboard helper (e.g. an AutoHotkey Win?Ctrl remap) advertises ownership via `%APPDATA%\SpotlightForWindows\external-hotkey.txt`, the app lets that helper toggle it through `--toggle`. This prevents competing hooks, stuck modifier state, accidental plain-Space triggers, and layout switches.
+8. Win+Space reliability: if an external keyboard helper (e.g. an AutoHotkey Win→Ctrl remap) advertises ownership via `%APPDATA%\SpotlightForWindows\external-hotkey.txt`, the app lets that helper toggle it through `--toggle`. This prevents competing hooks, stuck modifier state, accidental plain-Space triggers, and layout switches.
+9. App results originally showed monogram letter tiles even for well-known apps, which read as placeholders rather than a native launcher. App icons are now resolved lazily from the Windows shell at 64 px with a per-session cache, keeping the monogram tile as the loading/error fallback. Shell bitmaps turned out to use straight alpha (anti-aliased edges have colour channels brighter than alpha), so conversion swaps BGRA to RGBA without un-premultiplying, which would have blown out icon edges.

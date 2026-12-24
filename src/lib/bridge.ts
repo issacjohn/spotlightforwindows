@@ -180,6 +180,8 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
         return Boolean(a.enabled);
       case "index_apps":
         return MOCK_APPS;
+      case "get_app_icon":
+        return null;
       case "launch_app":
       case "open_path":
       case "reveal_path":

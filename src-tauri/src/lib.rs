@@ -2,6 +2,7 @@ mod apps;
 mod clipboard;
 mod files;
 mod hotkey;
+mod icons;
 mod store;
 mod system;
 mod updates;
@@ -30,6 +31,7 @@ pub struct AppState {
     pub file_index: Mutex<files::FileIndexState>,
     pub clipboard: Mutex<clipboard::ClipboardStore>,
     pub apps: Mutex<Option<Vec<apps::AppEntry>>>,
+    pub icon_cache: icons::IconCache,
     pub initial_hotkey: String,
     pub hide_guard_until: AtomicU64,
     pub focused_at: AtomicU64,
@@ -69,6 +71,7 @@ impl AppState {
                 last_text: None,
             }),
             apps: Mutex::new(None),
+            icon_cache: icons::IconCache::default(),
             initial_hotkey: hotkey,
             hide_guard_until: AtomicU64::new(0),
             focused_at: AtomicU64::new(0),
@@ -442,6 +445,7 @@ pub fn run() {
             store::save_store,
             apps::index_apps,
             apps::launch_app,
+            icons::get_app_icon,
             files::start_file_index,
             files::get_file_index_status,
             files::search_files,

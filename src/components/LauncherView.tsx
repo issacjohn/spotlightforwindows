@@ -19,7 +19,14 @@ import { AppGlyph, Glyph, HotkeyPills, Kbd, Logo, SectionTitle } from "./ui";
 
 function ItemGlyph({ item }: { item: LauncherItem }) {
   if (item.kind === "app" && item.app) {
-    return <AppGlyph name={item.app.name} seed={item.app.id} size={34} />;
+    return (
+      <AppGlyph
+        name={item.app.name}
+        seed={item.app.id}
+        appId={item.app.appId}
+        size={34}
+      />
+    );
   }
   if (item.kind === "emoji" && item.emoji) {
     return (

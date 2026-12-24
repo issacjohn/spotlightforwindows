@@ -19,7 +19,7 @@ SpotlightForWindows brings a modern keyboard-first launcher to Windows 10 and 11
 
 | Area | What you get |
 |---|---|
-| **App launcher** | Every Start Menu app (Win32 and UWP), with recents and usage-aware ranking. |
+| **App launcher** | Every Start Menu app (Win32 and UWP) with its real Windows icon, recents and usage-aware ranking. |
 | **File search** | Fast local index of Desktop, Documents, Downloads, Pictures, Music and Videos. Open files/folders, reveal in Explorer, or copy the path. |
 | **Calculator & conversions** | Full expression calculator (`2^3^2`, `sqrt(16)`, percentages), length/mass/temperature/data/speed/time/area/volume/energy/pressure/power/angle/frequency units, and live currency conversion with a 12-hour local cache. |
 | **Inline smarts** | Typing `#FFB62E` shows a live color breakdown; 10-digit Unix timestamps convert instantly. |
@@ -89,7 +89,7 @@ The only network requests the app makes are:
 ## Tech stack
 
 - **Tauri 2** desktop shell, tray icon, single-instance guard and NSIS installer
-- **Rust** backend: Win32 low-level hotkey hook, Start Menu indexing, file indexing/search, clipboard monitor and paste automation, window enumeration/management, system actions, updates and persistent store
+- **Rust** backend: Win32 low-level hotkey hook, Start Menu indexing, real app icons via `IShellItemImageFactory`, file indexing/search, clipboard monitor and paste automation, window enumeration/management, system actions, updates and persistent store
 - **React 19 + TypeScript + Vite** frontend
 - **Geist** and **Geist Mono** variable fonts bundled locally
 - **Lucide** SVG icon set

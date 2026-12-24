@@ -1,8 +1,9 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ChevronLeft, Coffee } from "lucide-react";
 import logoUrl from "../../assets/logo.svg";
 import { appColor, iconLetter } from "../lib/fuzzy";
+import { useAppIcon } from "../lib/icons";
 import { formatHotkeyParts } from "../lib/hotkey";
 import type { ConfirmRequest } from "../lib/items";
 import type { ToastState } from "../hooks/useSpotlight";
@@ -104,11 +105,39 @@ export function AppGlyph({
   name,
   seed,
   size = 34,
+  appId,
 }: {
   name: string;
   seed?: string;
   size?: number;
+  appId?: string;
 }) {
+  const iconSrc = useAppIcon(appId);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [iconSrc]);
+
+  if (iconSrc && !failed) {
+    return (
+      <span
+        className="app-glyph app-glyph--image"
+        style={{ width: size, height: size }}
+        aria-hidden="true"
+      >
+        <img
+          src={iconSrc}
+          width={size}
+          height={size}
+          alt=""
+          draggable={false}
+          onError={() => setFailed(true)}
+        />
+      </span>
+    );
+  }
+
   const [bg, fg] = appColor(seed ?? name);
   return (
     <span
