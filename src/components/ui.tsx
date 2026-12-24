@@ -217,10 +217,11 @@ export function FooterBar({
           type="button"
           className="coffee-link"
           aria-label="Buy me a coffee"
-          title="Buy me a coffee"
+          title="Support SpotlightForWindows — buymeacoffee.com/issac_john"
           onClick={onCoffee}
         >
-          <Coffee size={14} strokeWidth={2} />
+          <Coffee size={13} strokeWidth={2.2} />
+          <span>Buy me a coffee</span>
         </button>
       </div>
     </footer>

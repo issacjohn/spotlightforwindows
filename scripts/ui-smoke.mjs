@@ -88,6 +88,17 @@ async function main() {
       "home shows Quick Actions section",
     );
     check((await page.locator(".footer-hints").textContent())?.includes("Actions"), "footer hints show Actions");
+    const coffee = page.locator(".app-footer .coffee-link");
+    check((await coffee.count()) === 1 && (await coffee.isVisible()), "support link visible in footer");
+    check(
+      ((await coffee.textContent()) ?? "").trim() === "Buy me a coffee",
+      "support link shows a visible label",
+    );
+    const coffeeBox = await coffee.boundingBox();
+    check(
+      Boolean(coffeeBox && coffeeBox.x > 0 && coffeeBox.x + coffeeBox.width <= 860),
+      "support link fits inside the footer at 860px",
+    );
     await shot("01-home");
 
     /* --------------------------- calculator --------------------------- */
