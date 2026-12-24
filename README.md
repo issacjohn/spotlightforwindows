@@ -122,15 +122,14 @@ src-tauri/           Rust backend, Tauri config, icons and capabilities
 assets/              Vector logo and rendered PNGs
 scripts/             UI smoke, screenshot and icon scripts
 docs/                Design system and README screenshots
-.github/workflows/   Tag-driven GitHub release workflow
 ```
 
 ## Releasing an update
 
 1. Bump the version in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`.
-2. Commit and push, then create and push a tag such as `v0.1.1`.
-3. The `Release` workflow builds the NSIS installer and attaches it to the GitHub release.
-4. Installed apps discover the release through **Check for Updates** (or the daily background check) and can download and start the installer.
+2. Run `npm run tauri:build` to produce `src-tauri/target/release/bundle/nsis/SpotlightForWindows_<version>_x64-setup.exe`.
+3. Commit and push, then create a GitHub Release tagged `v<version>` and attach the installer plus a SHA-256 checksum.
+4. Installed apps discover the release through **Check for Updates** (or the daily background check), download the installer, close themselves, and open the setup window.
 
 ## Known limitations (V1)
 

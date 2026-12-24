@@ -1,5 +1,6 @@
 use serde::Serialize;
 use std::fs;
+use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -173,7 +174,7 @@ pub async fn download_update(url: String, file_name: String) -> Result<String, S
 }
 
 #[tauri::command]
-pub fn run_installer(path: String, silent: bool) -> Result<(), String> {
+pub fn run_update_installer(path: String) -> Result<(), String> {
     let file = PathBuf::from(&path);
     if !file.exists() {
         return Err("The update installer could not be found.".into());
@@ -186,21 +187,20 @@ pub fn run_installer(path: String, silent: bool) -> Result<(), String> {
     if ext != "exe" && ext != "msi" {
         return Err("Unsupported update file type.".into());
     }
-    let mut cmd = if ext == "msi" {
-        let mut c = Command::new("msiexec.exe");
-        c.arg("/i").arg(&file);
-        if silent {
-            c.arg("/qn");
-        }
-        c
+    // The app closes itself right after this command returns. A short hidden
+    // delay lets it exit cleanly before the NSIS/MSI installer checks for a
+    // running instance.
+    let quoted = format!("\"{}\"", file.display());
+    let start_cmd = if ext == "msi" {
+        format!("start \"\" msiexec.exe /i {quoted}")
     } else {
-        let mut c = Command::new(&file);
-        if silent {
-            c.arg("/S");
-        }
-        c
+        format!("start \"\" {quoted}")
     };
-    cmd.spawn()
+    let cmdline = format!("/C ping -n 3 127.0.0.1 >nul & {start_cmd}");
+    Command::new("cmd.exe")
+        .args(["/C", &cmdline])
+        .creation_flags(0x0800_0000)
+        .spawn()
         .map_err(|e| format!("Could not start the installer: {e}"))?;
     Ok(())
 }

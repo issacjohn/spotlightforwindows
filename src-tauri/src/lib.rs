@@ -451,7 +451,7 @@ pub fn run() {
             system::system_action,
             updates::check_for_updates,
             updates::download_update,
-            updates::run_installer,
+            updates::run_update_installer,
             hotkey::set_hotkey,
         ])
         .run(tauri::generate_context!())

@@ -917,8 +917,8 @@ function UpdatesSection({ spot }: { spot: Spotlight }) {
                 </p>
               )}
               <p className="setting-note">
-                The installer will download from GitHub and open. Finish the setup there;
-                SpotlightForWindows will close once the installer starts.
+                SpotlightForWindows downloads the installer from GitHub, closes itself, then opens
+                the setup window so the update can finish cleanly.
               </p>
             </>
           )}

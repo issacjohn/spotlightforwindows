@@ -515,13 +515,17 @@ export function useSpotlight() {
         url: asset.url,
         fileName: asset.name,
       });
-      setUpdateState((s) => ({ ...s, downloading: false, downloadedPath: path }));
-      await invoke("run_installer", { path, silent: false });
-      setUpdateState((s) => ({ ...s, installing: true }));
-      notify("Installer launched — finish the update in the setup window.");
+      await invoke("run_update_installer", { path });
+      setUpdateState((s) => ({
+        ...s,
+        downloading: false,
+        installing: true,
+        downloadedPath: path,
+      }));
+      notify("Closing to install the update?");
       window.setTimeout(() => {
         void invoke("quit_app").catch(() => {});
-      }, 2200);
+      }, 550);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Update download failed.";
       setUpdateState((s) => ({ ...s, downloading: false, error: message }));

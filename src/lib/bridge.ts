@@ -242,7 +242,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
       case "check_for_updates":
         throw new Error("Update checks are only available in the desktop app.");
       case "download_update":
-      case "run_installer":
+      case "run_update_installer":
       case "quit_app":
         return null;
       default:
