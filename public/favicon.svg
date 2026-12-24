@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="SpotlightForWindows logo">
+  <defs>
+    <linearGradient id="tile" x1="120" y1="80" x2="904" y2="944" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#191A24"/>
+      <stop offset="0.55" stop-color="#0E0F15"/>
+      <stop offset="1" stop-color="#08090D"/>
+    </linearGradient>
+    <radialGradient id="ambient" cx="512" cy="148" r="560" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB62E" stop-opacity="0.32"/>
+      <stop offset="0.48" stop-color="#FFB62E" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFB62E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="beam" x1="512" y1="188" x2="512" y2="736" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE7A3" stop-opacity="0.95"/>
+      <stop offset="0.42" stop-color="#FFC44D" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="#FFAE24" stop-opacity="0.12"/>
+    </linearGradient>
+    <linearGradient id="beamCore" x1="512" y1="194" x2="512" y2="650" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF3CF" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#FFD264" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="512" y1="606" x2="512" y2="766" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFEFB"/>
+      <stop offset="1" stop-color="#EFE4CF"/>
+    </linearGradient>
+    <linearGradient id="barEdge" x1="512" y1="606" x2="512" y2="766" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#C9B994" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="lamp" x1="512" y1="112" x2="512" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF4CF"/>
+      <stop offset="1" stop-color="#FFB72E"/>
+    </linearGradient>
+  </defs>
+
+  <!-- tile -->
+  <rect x="52" y="52" width="920" height="920" rx="228" fill="url(#tile)"/>
+  <rect x="52" y="52" width="920" height="920" rx="228" fill="url(#ambient)"/>
+  <rect x="66" y="66" width="892" height="892" rx="216" fill="none" stroke="#FFFFFF" stroke-opacity="0.11" stroke-width="8"/>
+
+  <!-- spotlight cone -->
+  <path d="M512 184L786 760H238L512 184Z" fill="url(#beam)"/>
+  <path d="M512 186L648 760H376L512 186Z" fill="url(#beamCore)" opacity="0.72"/>
+
+  <!-- lamp -->
+  <rect x="448" y="104" width="128" height="76" rx="38" fill="url(#lamp)"/>
+  <rect x="474" y="124" width="76" height="18" rx="9" fill="#FFF9E7" fill-opacity="0.86"/>
+
+  <!-- glint accents -->
+  <path d="M762 312L776 352L816 366L776 380L762 420L748 380L708 366L748 352L762 312Z" fill="#FFF1C7" fill-opacity="0.92"/>
+  <path d="M258 420L266 442L288 450L266 458L258 480L250 458L228 450L250 442L258 420Z" fill="#FFE6A3" fill-opacity="0.55"/>
+
+  <!-- soft ground shadow -->
+  <ellipse cx="512" cy="778" rx="300" ry="32" fill="#000000" fill-opacity="0.42"/>
+
+  <!-- command bar -->
+  <rect x="212" y="606" width="600" height="160" rx="80" fill="url(#bar)"/>
+  <rect x="218" y="612" width="588" height="148" rx="74" fill="none" stroke="url(#barEdge)" stroke-width="6"/>
+  <!-- prompt glyph -->
+  <path d="M362 654L420 686L362 718" fill="none" stroke="#14151C" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M470 718H628" fill="none" stroke="#14151C" stroke-width="30" stroke-linecap="round"/>
+  <circle cx="688" cy="686" r="20" fill="#FFAE24"/>
+
+  <!-- top light kiss on the pill -->
+  <rect x="300" y="618" width="424" height="14" rx="7" fill="#FFD36C" fill-opacity="0.26"/>
+</svg>
