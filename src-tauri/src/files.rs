@@ -255,31 +255,27 @@ pub fn get_file_index_status(state: State<'_, AppState>) -> FileIndexStatus {
     }
 }
 
-fn subsequence_score(needle: &str, haystack: &str) -> f64 {
-    let mut ni = 0usize;
-    let nchars: Vec<char> = needle.chars().collect();
-    let mut score = 0.0;
-    let mut streak = 0.0;
-    for (idx, ch) in haystack.chars().enumerate() {
-        if ni >= nchars.len() {
-            break;
-        }
-        if ch == nchars[ni] {
-            ni += 1;
-            streak += 1.0;
-            score += 3.0 + streak;
-            if idx == 0 || !haystack.chars().nth(idx.saturating_sub(1)).map(|c| c.is_alphanumeric()).unwrap_or(false) {
-                score += 4.0;
-            }
-        } else {
-            streak = 0.0;
-        }
+fn token_file_score(name_lower: &str, path_lower: &str, token: &str) -> f64 {
+    if name_lower == token {
+        return 240.0;
     }
-    if ni == nchars.len() {
-        score
-    } else {
-        0.0
+    if name_lower.starts_with(token) {
+        return 190.0;
     }
+    let word_prefix = name_lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .any(|word| word.starts_with(token));
+    if word_prefix {
+        return 160.0;
+    }
+    if name_lower.contains(token) {
+        return 125.0;
+    }
+    if path_lower.contains(token) {
+        return 50.0;
+    }
+    0.0
 }
 
 #[tauri::command]
@@ -304,23 +300,7 @@ pub fn search_files(state: State<'_, AppState>, query: String, limit: Option<usi
         let mut total = 0.0;
         let mut matched_all = true;
         for token in &tokens {
-            let token_score = if entry.name_lower == *token {
-                220.0
-            } else if entry.name_lower.starts_with(token) {
-                160.0
-            } else if entry.name_lower.contains(token) {
-                115.0
-            } else if entry.path_lower.contains(token) {
-                60.0
-            } else {
-                let sub = subsequence_score(token, &entry.name_lower);
-                if sub > 0.0 {
-                    sub
-                } else {
-                    matched_all = false;
-                    0.0
-                }
-            };
+            let token_score = token_file_score(&entry.name_lower, &entry.path_lower, token);
             if token_score <= 0.0 {
                 matched_all = false;
                 break;
@@ -334,7 +314,7 @@ pub fn search_files(state: State<'_, AppState>, query: String, limit: Option<usi
         if entry.name_lower == query {
             total += 120.0;
         } else if entry.name_lower.starts_with(&query) {
-            total += 60.0;
+            total += 70.0;
         }
         // Prefer shallower paths and recent files slightly
         total -= (entry.depth as f64) * 1.5;
@@ -366,4 +346,25 @@ pub fn search_files(state: State<'_, AppState>, query: String, limit: Option<usi
     hits.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
     hits.truncate(limit);
     hits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::token_file_score;
+
+    #[test]
+    fn token_matching_prefers_names_and_rejects_loose_noise() {
+        assert_eq!(token_file_score("readme.md", "c:\\x\\readme.md", "readme"), 190.0);
+        assert_eq!(token_file_score("readme.md", "c:\\x\\readme.md", "md"), 160.0);
+        assert_eq!(token_file_score("installer.exe", "c:\\downloads\\installer.exe", "all"), 125.0);
+        assert_eq!(
+            token_file_score(
+                "windows sound recorder installer.exe",
+                "c:\\users\\me\\downloads\\windows sound recorder installer.exe",
+                "center"
+            ),
+            0.0
+        );
+        assert_eq!(token_file_score("notes.md", "c:\\docs\\notes.md", "docs"), 50.0);
+    }
 }

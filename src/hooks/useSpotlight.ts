@@ -1460,13 +1460,16 @@ export function useSpotlight() {
     /* Apps */
     const appScored = apps
       .map((app) => {
-        let score = fuzzyScore(q, app.name);
-        if (score <= 0) return { app, score: 0 };
+        const base = fuzzyScore(q, app.name);
+        // Pure scattered-subsequence matches are too noisy for apps; require
+        // at least a real substring/prefix match in the name.
+        if (base <= 60) return { app, score: 0 };
+        let score = base;
         if (data.recents.includes(app.id)) score += 12;
         score += Math.min((data.usage[app.id] ?? 0) * 2, 24);
         return { app, score };
       })
-      .filter((x) => x.score > 20)
+      .filter((x) => x.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 6);
     const appItems = appScored.map(({ app }) => makeAppItem(app, "Applications"));
@@ -1477,7 +1480,7 @@ export function useSpotlight() {
         spec,
         score: scoreBest(q, spec.title, spec.subtitle, spec.keywords),
       }))
-      .filter((x) => x.score > 25)
+      .filter((x) => x.score > 75)
       .sort((a, b) => b.score - a.score);
     const order = ["general", "tool", "window", "system"] as const;
     const commandItems: LauncherItem[] = [];
@@ -1487,7 +1490,12 @@ export function useSpotlight() {
       window: 8,
       system: 8,
     };
-    for (const group of order) {
+    const groupTopScore = (group: (typeof order)[number]) =>
+      scoredCommands
+        .filter((x) => x.spec.group === group)
+        .reduce((best, x) => Math.max(best, x.score), 0);
+    const orderedGroups = [...order].sort((a, b) => groupTopScore(b) - groupTopScore(a));
+    for (const group of orderedGroups) {
       scoredCommands
         .filter((x) => x.spec.group === group)
         .slice(0, groupLimits[group])
@@ -1503,7 +1511,7 @@ export function useSpotlight() {
         s,
         score: scoreBest(q, s.name, s.keyword, startOfFirstLine(s.content, 200)),
       }))
-      .filter((x) => x.score > 25)
+      .filter((x) => x.score > 65)
       .sort((a, b) => b.score - a.score)
       .slice(0, 4)
       .map(({ s }) => makeSnippetItem(s));
@@ -1514,7 +1522,7 @@ export function useSpotlight() {
         n,
         score: scoreBest(q, n.title, startOfFirstLine(n.body, 200)),
       }))
-      .filter((x) => x.score > 25)
+      .filter((x) => x.score > 65)
       .sort((a, b) => b.score - a.score)
       .slice(0, 4)
       .map(({ n }) => makeNoteItem(n));
@@ -1539,7 +1547,7 @@ export function useSpotlight() {
         ql,
         score: scoreBest(q, ql.name, ql.keyword, hostnameOf(ql.url)),
       }))
-      .filter((x) => x.score > 25)
+      .filter((x) => x.score > 65)
       .sort((a, b) => b.score - a.score)
       .slice(0, 4)
       .map(({ ql }) => makeQuicklinkItem(ql, ql.name, buildQuicklinkUrl(ql.url, "")));
@@ -1547,7 +1555,7 @@ export function useSpotlight() {
     /* Open windows */
     const windowItems = windows
       .map((w) => ({ w, score: scoreBest(q, w.title, w.process.replace(/\.exe$/i, "")) }))
-      .filter((x) => x.score > 30)
+      .filter((x) => x.score > 65)
       .sort((a, b) => b.score - a.score)
       .slice(0, 3)
       .map(({ w }) => makeWindowItem(w));
@@ -1566,8 +1574,8 @@ export function useSpotlight() {
     return [
       ...inlineItems,
       ...appItems,
-      ...fileItems,
       ...commandItems,
+      ...fileItems,
       ...snippetItems,
       ...dynamicQuicklinks,
       ...quicklinkItems,

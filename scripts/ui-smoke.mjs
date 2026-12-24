@@ -144,9 +144,16 @@ async function main() {
       (await page.locator(".preview-url").textContent())?.includes("github.com/search?q=tauri"),
       "keyword quicklink builds URL",
     );
+    await page.fill(".search-input", "snap window top");
+    await page.waitForTimeout(250);
+    check(
+      (await page.locator(".result-title").first().textContent()) === "Snap Window Top",
+      "exact window command outranks loosely matching commands and files",
+    );
     await page.fill(".search-input", "readme");
     await page.waitForTimeout(350);
     const sections = await page.locator(".section-title").allTextContents();
+    check((await page.locator(".result-title").first().textContent()) === "README.md", "exact file result ranks first for readme");
     check(sections.some((s) => s.includes("Files")), "file search returns Files section");
     check(
       (await page.locator(".result-title").allTextContents()).includes("README.md"),

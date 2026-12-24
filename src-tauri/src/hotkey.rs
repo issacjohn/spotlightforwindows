@@ -266,18 +266,22 @@ unsafe extern "system" fn keyboard_hook_proc(
 
         let combo = HOOK_COMBO.lock().ok().and_then(|g| *g);
         if let Some(combo) = combo {
-            // Only Windows-key chords use the low-level hook (RegisterHotKey
-            // cannot claim reserved chords such as Win+Space).
+            // Windows-key chords use the low-level hook because RegisterHotKey
+            // cannot claim reserved chords such as Win+Space. The chord is
+            // swallowed so Windows does not also switch keyboard layouts or
+            // open the Start menu.
             if combo.mods & MOD_WIN != 0 {
                 if is_down && vk == combo.vk {
                     if HOOK_TRIGGERED.load(Ordering::SeqCst) {
                         return 1;
                     }
-                    let mods_now = MOD_STATE.load(Ordering::SeqCst);
-                    if mods_now == combo.mods {
+                    if MOD_STATE.load(Ordering::SeqCst) == combo.mods {
                         HOOK_TRIGGERED.store(true, Ordering::SeqCst);
                         SWALLOW_KEY_UP.store(true, Ordering::SeqCst);
                         MOD_UP_MASK.store(combo.mods, Ordering::SeqCst);
+                        // Consume the modifier state right away so a later
+                        // plain Space can never inherit a stale Win bit.
+                        MOD_STATE.store(0, Ordering::SeqCst);
                         if let Some(app) = APP_STORE.get() {
                             let app = app.clone();
                             std::thread::spawn(move || {
@@ -390,31 +394,53 @@ fn send_register_command(combo: Option<HotkeyCombo>) -> Result<(), String> {
         .map_err(|_| "Hotkey registration timed out.".to_string())?
 }
 
+fn external_handler_owns(canonical: &str) -> bool {
+    let path = crate::store::data_dir().join("external-hotkey.txt");
+    match std::fs::read_to_string(path) {
+        Ok(content) => content
+            .lines()
+            .any(|line| line.trim().eq_ignore_ascii_case(canonical)),
+        Err(_) => false,
+    }
+}
+
 pub fn apply_hotkey(accelerator: &str) -> Result<String, String> {
     let combo = parse_hotkey(accelerator).ok_or_else(|| {
         "That shortcut is not valid. Use a modifier (Ctrl, Alt, Shift or Win) plus a key, e.g. Win+Space or Alt+Space.".to_string()
     })?;
+    let canonical = combo.canonical();
+    HOOK_TRIGGERED.store(false, Ordering::SeqCst);
+    SWALLOW_KEY_UP.store(false, Ordering::SeqCst);
+    MOD_UP_MASK.store(0, Ordering::SeqCst);
+    MOD_STATE.store(0, Ordering::SeqCst);
+
+    // If a system-level helper (for example a Win->Ctrl AutoHotkey remap)
+    // advertises that it already owns this exact shortcut, let it handle the
+    // chord and toggle this app via `--toggle`. This avoids two hooks fighting
+    // over Win+Space and keeps the other helper's modifier state in sync.
+    if combo.mods & MOD_WIN != 0 && external_handler_owns(&canonical) {
+        if let Ok(mut guard) = HOOK_COMBO.lock() {
+            *guard = None;
+        }
+        let _ = send_register_command(None);
+        return Ok(canonical);
+    }
+
     if combo.mods & MOD_WIN != 0 {
         // Use the low-level hook for Windows-key combos; RegisterHotKey cannot
         // claim reserved chords such as Win+Space.
         if let Ok(mut guard) = HOOK_COMBO.lock() {
             *guard = Some(combo);
         }
-        HOOK_TRIGGERED.store(false, Ordering::SeqCst);
-        SWALLOW_KEY_UP.store(false, Ordering::SeqCst);
-        MOD_UP_MASK.store(0, Ordering::SeqCst);
         let _ = send_register_command(None);
     } else {
         // Non-Windows combos go through the native RegisterHotKey API.
         if let Ok(mut guard) = HOOK_COMBO.lock() {
             *guard = None;
         }
-        HOOK_TRIGGERED.store(false, Ordering::SeqCst);
-        SWALLOW_KEY_UP.store(false, Ordering::SeqCst);
-        MOD_UP_MASK.store(0, Ordering::SeqCst);
         send_register_command(Some(combo))?;
     }
-    Ok(combo.canonical())
+    Ok(canonical)
 }
 
 /// Installs the global hotkey system and applies the saved shortcut.

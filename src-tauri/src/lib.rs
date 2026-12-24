@@ -372,8 +372,12 @@ pub fn run() {
     let state = AppState::load();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_launcher_window(app, None, None);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|arg| arg == "--toggle") {
+                toggle_launcher(app);
+            } else {
+                show_launcher_window(app, None, None);
+            }
         }))
         .manage(state)
         .setup(|app| {

@@ -4,6 +4,8 @@ use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
 
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct UpdateAsset {
     pub name: String,
@@ -40,6 +42,7 @@ fn fetch_latest_release(repo: &str) -> Result<UpdateRelease, String> {
             "Accept: application/vnd.github+json",
             &url,
         ])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("Could not check for updates: {e}"))?;
 
@@ -157,6 +160,7 @@ pub async fn download_update(url: String, file_name: String) -> Result<String, S
                 dest.to_string_lossy().as_ref(),
                 &url,
             ])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .map_err(|e| format!("Could not download the update: {e}"))?;
         if !output.status.success() {
