@@ -217,6 +217,7 @@ static HOOK_TRIGGERED: AtomicBool = AtomicBool::new(false);
 static SWALLOW_KEY_UP: AtomicBool = AtomicBool::new(false);
 static MOD_UP_MASK: AtomicU8 = AtomicU8::new(0);
 static REGISTER_THREAD_ID: OnceLock<u32> = OnceLock::new();
+static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 struct PendingRegister {
     combo: Option<HotkeyCombo>,
@@ -301,6 +302,13 @@ unsafe extern "system" fn keyboard_hook_proc(
         }
     }
     CallNextHookEx(ptr::null_mut(), code, wparam, lparam)
+}
+
+fn ensure_keyboard_hook() {
+    if HOOK_INSTALLED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    spawn_keyboard_hook();
 }
 
 fn spawn_keyboard_hook() {
@@ -428,7 +436,10 @@ pub fn apply_hotkey(accelerator: &str) -> Result<String, String> {
 
     if combo.mods & MOD_WIN != 0 {
         // Use the low-level hook for Windows-key combos; RegisterHotKey cannot
-        // claim reserved chords such as Win+Space.
+        // claim reserved chords such as Win+Space. Install the hook lazily so
+        // an external helper that owns this chord never has another hook in
+        // front of it.
+        ensure_keyboard_hook();
         if let Ok(mut guard) = HOOK_COMBO.lock() {
             *guard = Some(combo);
         }
@@ -446,7 +457,6 @@ pub fn apply_hotkey(accelerator: &str) -> Result<String, String> {
 /// Installs the global hotkey system and applies the saved shortcut.
 pub fn install(app: AppHandle, initial_hotkey: &str) {
     let _ = APP_STORE.set(app);
-    spawn_keyboard_hook();
     spawn_register_thread();
     for _ in 0..20 {
         if REGISTER_THREAD_ID.get().is_some() {
