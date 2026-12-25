@@ -73,6 +73,20 @@ async function main() {
     /* ------------------------------ home ------------------------------ */
     console.log("\n[home]");
     check((await page.locator(".search-input").count()) === 1, "launcher input present");
+    const welcome = page.locator(".modal-card--welcome");
+    await welcome.waitFor({ timeout: 2500 });
+    check(
+      (await welcome.locator(".welcome-title").textContent()) === "Welcome to SpotlightForWindows",
+      "first run shows welcome tour",
+    );
+    check(
+      (await welcome.locator(".welcome-highlights li").count()) >= 5,
+      "welcome highlights what's new",
+    );
+    await shot("00-welcome");
+    await welcome.locator(".btn", { hasText: "Start using it" }).click();
+    await welcome.waitFor({ state: "detached", timeout: 2000 });
+    await page.waitForTimeout(180);
     const focused = await page.evaluate(() =>
       document.activeElement?.classList.contains("search-input"),
     );
@@ -171,6 +185,120 @@ async function main() {
       "file search finds README.md from mock index",
     );
     check(sections.some((s) => s.includes("Search the web")), "web fallbacks shown");
+
+    /* ------------------------- scopes & previews ------------------------ */
+    console.log("\n[search scopes & previews]");
+    await page.fill(".search-input", "app:spot");
+    await page.waitForTimeout(300);
+    check(
+      (await page.locator(".section-title").allTextContents()).every((s) => s.includes("Applications")),
+      "app: scope limits results to applications",
+    );
+    check(
+      (await page.locator(".result-title").allTextContents()).includes("Spotify"),
+      "app:spot finds Spotify",
+    );
+    await page.fill(".search-input", "ext:pdf resume");
+    await page.waitForTimeout(420);
+    check(
+      (await page.locator(".result-title").allTextContents()).includes("Issac_John_Resume_v2.pdf"),
+      "ext:pdf filter finds a PDF",
+    );
+    check(
+      (await page.locator(".section-title").allTextContents()).every((s) => s.includes("Files")),
+      "file filters imply the Files scope",
+    );
+    await page.fill(".search-input", "type:image");
+    await page.waitForTimeout(420);
+    check(
+      (await page.locator(".result-title").allTextContents()).some((t) => t.includes("dashboard.png")),
+      "type:image lists image files",
+    );
+    await page.fill(".search-input", "readme");
+    await page.waitForTimeout(360);
+    await page.keyboard.press("F3");
+    await page.waitForSelector(".modal-card--preview");
+    check(
+      (await page.locator(".file-preview-text").textContent())?.includes("README.md"),
+      "F3 opens a text preview for the selected file",
+    );
+    await shot("02b-file-preview");
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(150);
+    check((await page.locator(".modal-card--preview").count()) === 0, "Escape closes the preview");
+    const focusAfterPreview = await page.evaluate(() =>
+      document.activeElement?.classList.contains("search-input"),
+    );
+    check(Boolean(focusAfterPreview), "focus returns to the search input after preview");
+
+    /* ------------------- windows settings + natural -------------------- */
+    console.log("\n[windows settings & natural language]");
+    await page.fill(".search-input", "wifi");
+    await page.waitForTimeout(300);
+    check(
+      (await page.locator(".section-title").allTextContents()).some((s) => s.includes("Windows Settings")),
+      "typing wifi surfaces a Windows Settings page",
+    );
+    check(
+      (await page.locator(".result-title").allTextContents()).includes("Wi-Fi"),
+      "Windows Settings result is Wi-Fi",
+    );
+    await page.fill(".search-input", "timer 5m");
+    await page.waitForTimeout(260);
+    check(
+      (await page.locator(".result-title").first().textContent()) === "Start a 5-minute timer",
+      "timer 5m natural-language result appears",
+    );
+    await page.keyboard.press("Enter");
+    await expectToast("Timer set for");
+    await page.fill(".search-input", "shutdown in 30 minutes");
+    await page.waitForTimeout(260);
+    check(
+      (await page.locator(".result-title").first().textContent()) === "Shut down in 30 minutes",
+      "shutdown in 30 minutes natural-language result appears",
+    );
+    await page.fill(".search-input", "remind me in 20 minutes to stretch");
+    await page.waitForTimeout(260);
+    check(
+      (await page.locator(".result-title").first().textContent())?.includes("Remind me in 20 minutes to stretch"),
+      "reminder natural-language result appears",
+    );
+    await page.fill(".search-input", "ps firefox");
+    await page.waitForTimeout(500);
+    check(
+      (await page.locator(".section-title").allTextContents()).some((s) => s.includes("Processes")),
+      "ps search shows the Processes section",
+    );
+    check(
+      (await page.locator(".result-title").first().textContent()) === "firefox.exe",
+      "ps firefox finds the process",
+    );
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".modal-card");
+    check(
+      (await page.locator(".modal-title").textContent()) === "End firefox.exe?",
+      "ending a process asks for confirmation",
+    );
+    await page.locator(".modal-card .btn", { hasText: "Cancel" }).click();
+    await page.waitForTimeout(120);
+
+    /* ------------------------------ help ------------------------------- */
+    console.log("\n[help view]");
+    await page.fill(".search-input", "?");
+    await page.waitForTimeout(250);
+    check(
+      (await page.locator(".result-title").first().textContent()) === "Help & Shortcuts",
+      "? query offers Help & Shortcuts",
+    );
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".help-view");
+    check(
+      (await page.locator(".help-view .panel-title").textContent()) === "Help & Shortcuts",
+      "help view opens",
+    );
+    check((await page.locator(".help-card").count()) >= 6, "help view shows shortcut and syntax cards");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".search-input");
     await clearQuery();
 
     /* --------------------------- emoji view --------------------------- */
@@ -197,7 +325,7 @@ async function main() {
     await page.locator(".result-row", { hasText: "Clipboard History" }).click();
     await page.waitForSelector(".panel-title");
     check((await page.locator(".panel-title").textContent()) === "Clipboard History", "clipboard view opens");
-    check((await page.locator(".list-pane .result-row").count()) === 3, "seeded clipboard entries shown");
+    check((await page.locator(".list-pane .result-row").count()) === 5, "seeded clipboard entries shown");
     await page.keyboard.press("Control+Enter");
     await expectToast("Copied to clipboard");
     await page.keyboard.press("ArrowDown");
@@ -219,7 +347,13 @@ async function main() {
     check((await page.locator(".modal-card").count()) === 0, "confirm dialog closes on Cancel");
     await page.locator(".preview-actions .btn-ghost-danger").click();
     await page.waitForTimeout(200);
-    check((await page.locator(".list-pane .result-row").count()) === 2, "Delete removes selected entry");
+    check((await page.locator(".list-pane .result-row").count()) === 4, "Delete removes selected entry");
+    await page.locator(".list-pane .result-row", { hasText: "Image" }).first().click();
+    await page.waitForTimeout(250);
+    check((await page.locator(".clip-image-preview").count()) === 1, "clipboard image entry previews");
+    await page.locator(".list-pane .result-row", { hasText: "Report.pdf" }).first().click();
+    await page.waitForTimeout(200);
+    check((await page.locator(".clip-files-list .clip-file-row").count()) === 2, "clipboard file list shows files");
     await shot("03-clipboard");
     await page.keyboard.press("Escape");
     await page.waitForSelector(".search-input");
@@ -265,7 +399,42 @@ async function main() {
     await page.locator(".result-row", { hasText: "Settings" }).click();
     await page.waitForSelector(".settings-nav");
     check((await page.locator(".panel-title").last().textContent()) === "Settings", "settings view opens");
-    check((await page.locator(".hotkey-current").textContent())?.includes("Win"), "hotkey shown in General");
+    check((await page.locator(".hotkey-current").first().textContent())?.includes("Win"), "hotkey shown in General");
+    check(
+      (await page.locator(".hotkey-current").nth(1).textContent())?.includes("Alt"),
+      "clipboard hotkey shown in General",
+    );
+    await page.fill("#index-root-input", "D:\\Projects");
+    await page.locator(".btn", { hasText: "Add" }).click();
+    await page.waitForTimeout(200);
+    check(
+      (await page.locator(".index-root-chip--custom").textContent())?.includes("D:\\Projects"),
+      "custom file search folder can be added",
+    );
+    await page.locator(".link-btn", { hasText: "Reset to default folders" }).click();
+    await page.waitForTimeout(200);
+    check((await page.locator(".index-root-chip--custom").count()) === 0, "file search folders reset to defaults");
+
+    await page.locator(".settings-nav-item", { hasText: "Commands" }).click();
+    await page.locator(".btn", { hasText: "Create your first command" }).click();
+    await page.fill("#command-name", "Open Notes");
+    await page.fill("#command-keyword", "mynotes");
+    await page.fill("#command-line", "notepad");
+    await page.locator(".btn", { hasText: "Save command" }).click();
+    await expectToast("Custom command saved");
+    check((await page.locator(".manager-list-item").count()) === 1, "custom command appears in list");
+    await page.locator(".settings-nav-item", { hasText: "Diagnostics" }).click();
+    await page.waitForSelector(".diag-grid");
+    check(
+      (await page.locator(".diag-grid").textContent())?.includes("Memory"),
+      "diagnostics shows memory usage",
+    );
+    check((await page.locator(".diag-log").count()) === 1, "diagnostics shows recent logs");
+    check(
+      (await page.locator(".btn", { hasText: "Send test notification" }).count()) === 1,
+      "diagnostics offers a test notification",
+    );
+    await shot("04b-diagnostics");
     await page.locator(".settings-nav-item", { hasText: "Snippets" }).click();
     await page.locator(".btn", { hasText: "Create your first snippet" }).click();
     await page.fill("#snippet-name", "Signature");
@@ -330,10 +499,29 @@ async function main() {
       (await page.locator(".about-hero").textContent())?.includes("SpotlightForWindows"),
       "About section renders brand",
     );
+    check(
+      (await page.locator(".btn", { hasText: "Copy backup" }).count()) === 1 &&
+        (await page.locator(".btn", { hasText: "Import from clipboard" }).count()) === 1,
+      "About offers backup export and import",
+    );
+    await page.locator(".btn", { hasText: "Copy backup" }).click();
+    await expectToast("Backup copied to clipboard");
     await page.locator(".btn", { hasText: "Copy repo link" }).click();
     await expectToast("Copied to clipboard");
     await page.keyboard.press("Escape");
     await page.waitForSelector(".search-input");
+
+    await page.fill(".search-input", "mynotes");
+    await page.waitForTimeout(280);
+    check(
+      (await page.locator(".result-title").allTextContents()).includes("Open Notes"),
+      "custom command searchable by keyword",
+    );
+    check(
+      (await page.locator(".section-title").allTextContents()).some((s) => s.includes("Custom Commands")),
+      "custom command section shown",
+    );
+    await clearQuery();
 
     /* --------------------------- snippets ----------------------------- */
     console.log("\n[snippets & action panel]");

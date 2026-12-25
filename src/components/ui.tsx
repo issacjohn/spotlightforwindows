@@ -3,10 +3,11 @@ import type { ReactNode } from "react";
 import { ChevronLeft, Coffee } from "lucide-react";
 import logoUrl from "../../assets/logo.svg";
 import { appColor, iconLetter } from "../lib/fuzzy";
-import { useAppIcon } from "../lib/icons";
+import { useAppIcon, usePathIcon } from "../lib/icons";
 import { formatHotkeyParts } from "../lib/hotkey";
 import type { ConfirmRequest } from "../lib/items";
 import type { ToastState } from "../hooks/useSpotlight";
+import { ModalShell } from "./Modal";
 
 export function Logo({ size = 28, className = "" }: { size?: number; className?: string }) {
   return (
@@ -106,13 +107,17 @@ export function AppGlyph({
   seed,
   size = 34,
   appId,
+  filePath,
 }: {
   name: string;
   seed?: string;
   size?: number;
   appId?: string;
+  filePath?: string;
 }) {
-  const iconSrc = useAppIcon(appId);
+  const appIcon = useAppIcon(appId);
+  const pathIcon = usePathIcon(filePath);
+  const iconSrc = pathIcon ?? appIcon;
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -247,44 +252,29 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    cancelRef.current?.focus();
-    const handleKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-      }
-    };
-    window.addEventListener("keydown", handleKey, true);
-    return () => window.removeEventListener("keydown", handleKey, true);
-  }, [onCancel]);
 
   return (
-    <div className="modal-backdrop" data-modal-open="true" onMouseDown={onCancel}>
-      <div
-        className="modal-card"
-        role="alertdialog"
-        aria-modal="true"
-        aria-label={request.title}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <h2 className="modal-title">{request.title}</h2>
-        <p className="modal-message">{request.message}</p>
-        <div className="modal-actions">
-          <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={`btn ${request.danger ? "btn-danger" : "btn-primary"}`}
-            onClick={onConfirm}
-          >
-            {request.confirmLabel ?? "Confirm"}
-          </button>
-        </div>
+    <ModalShell
+      label={request.title}
+      role="alertdialog"
+      onClose={onCancel}
+      className="modal-card--confirm"
+    >
+      <h2 className="modal-title">{request.title}</h2>
+      <p className="modal-message">{request.message}</p>
+      <div className="modal-actions">
+        <button ref={cancelRef} type="button" className="btn btn-ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className={`btn ${request.danger ? "btn-danger" : "btn-primary"}`}
+          onClick={onConfirm}
+        >
+          {request.confirmLabel ?? "Confirm"}
+        </button>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 

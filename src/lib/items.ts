@@ -3,6 +3,7 @@ import type {
   AppEntry,
   ClipEntry,
   FileHit,
+  FilePreview,
   ItemKind,
   Note,
   Quicklink,
@@ -59,6 +60,18 @@ export interface ConfirmRequest {
   confirmLabel?: string;
   danger?: boolean;
   onConfirm: () => void | Promise<void>;
+}
+
+export interface FilePreviewState {
+  file: FileHit;
+  loading: boolean;
+  data: FilePreview | null;
+  error: string | null;
+}
+
+export interface WelcomeState {
+  open: boolean;
+  firstRun: boolean;
 }
 
 export interface UpdateState {

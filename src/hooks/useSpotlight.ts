@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
+  Activity,
   AppWindow,
+  Bell,
   Calculator,
+  CircleHelp,
+  ClipboardList,
   ClipboardPaste,
   Clock,
   Code2,
   Copy,
   CornerDownLeft,
   ExternalLink,
+  Eye,
   File,
   FileArchive,
   FileCode2,
@@ -21,10 +26,15 @@ import {
   Link2,
   Music,
   Palette,
+  Power,
   Presentation,
   Scissors,
   Search,
   Settings as SettingsIcon,
+  Settings2,
+  SquareTerminal,
+  Timer,
+  Trash2,
   Video,
 } from "lucide-react";
 import { invoke, onEvent } from "../lib/bridge";
@@ -41,7 +51,14 @@ import {
 } from "../lib/fuzzy";
 import { buildCommands, COMMAND_SECTION, type CommandSpec } from "../lib/commands";
 import { emojiScore, UNIQUE_EMOJIS, type EmojiEntry } from "../lib/emoji";
-import type { ConfirmRequest, ItemAction, LauncherItem, UpdateState } from "../lib/items";
+import type {
+  ConfirmRequest,
+  FilePreviewState,
+  ItemAction,
+  LauncherItem,
+  UpdateState,
+  WelcomeState,
+} from "../lib/items";
 import {
   convertCurrencyWithRates,
   detectConversion,
@@ -51,15 +68,27 @@ import {
   tryCalculate,
 } from "../lib/math";
 import { describeTimestamp, parseColor } from "../lib/tools";
+import {
+  allowsScope,
+  hasFileFilters,
+  parseSearchScopes,
+} from "../lib/searchScopes";
+import { parseNlpIntent, type ReminderIntent } from "../lib/nlp";
+import { WINDOWS_SETTINGS_PAGES, type SettingsPage } from "../lib/settingsPages";
+import { highlightsFor } from "../lib/whatsNew";
 import type {
   AppData,
   AppEntry,
   AppInfo,
   ClipEntry,
+  CustomCommand,
   FileHit,
   FileIndexStatus,
+  FilePreview,
   Note,
+  ProcessInfo,
   Quicklink,
+  Reminder,
   Settings,
   SettingsSection,
   Snippet,
@@ -78,6 +107,7 @@ const VIEW_SIZES: Record<ViewName, [number, number]> = {
   toolbox: [920, 620],
   notes: [920, 620],
   settings: [1000, 660],
+  help: [920, 660],
 };
 
 const FILE_ICONS: Record<string, LucideIcon> = {
@@ -173,7 +203,7 @@ export function useSpotlight() {
   const [ready, setReady] = useState(false);
   const [data, setData] = useState<AppData>(DEFAULT_APP_DATA);
   const [appInfo, setAppInfo] = useState<AppInfo>({
-    version: "0.1.0",
+    version: "0.2.0",
     name: "SpotlightForWindows",
     platform: "windows",
     dataDir: "",
@@ -198,6 +228,9 @@ export function useSpotlight() {
   const [currencyRates, setCurrencyRates] = useState<Record<string, number> | null>(null);
   const [currencyLoading, setCurrencyLoading] = useState(false);
   const [currencyError, setCurrencyError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<FilePreviewState | null>(null);
+  const [welcome, setWelcome] = useState<WelcomeState>({ open: false, firstRun: false });
+  const [processes, setProcesses] = useState<ProcessInfo[]>([]);
   const [updateState, setUpdateState] = useState<UpdateState>({
     latest: null,
     available: false,
@@ -210,6 +243,7 @@ export function useSpotlight() {
   });
   const toastIdRef = useRef(0);
   const autoCheckedRef = useRef(false);
+  const processesAtRef = useRef(0);
 
   const notify = useCallback((message: string) => {
     toastIdRef.current += 1;
@@ -225,7 +259,14 @@ export function useSpotlight() {
   const refreshClipboard = useCallback(async () => {
     try {
       const entries = await invoke<ClipEntry[]>("get_clipboard_history");
-      setClipboard(entries);
+      setClipboard(
+        (entries ?? []).map((entry) => ({
+          ...entry,
+          kind: entry.kind ?? "text",
+          text: entry.text ?? "",
+          files: entry.files ?? [],
+        })),
+      );
     } catch {
       /* ignore */
     }
@@ -266,6 +307,11 @@ export function useSpotlight() {
         setData(merged);
         setReady(true);
 
+        const firstRun = !merged.settings.onboardingDone;
+        if (firstRun || (merged.settings.lastSeenVersion !== info.version && highlightsFor(info.version))) {
+          setWelcome({ open: true, firstRun });
+        }
+
         void invoke<string>("set_hotkey", { accelerator: merged.settings.hotkey })
           .then((normalized) => {
             if (cancelled) return;
@@ -277,10 +323,29 @@ export function useSpotlight() {
           .catch((err: unknown) => {
             if (!cancelled) notify(err instanceof Error ? err.message : "Could not register the hotkey.");
           });
+        void invoke<string>("set_clipboard_hotkey", {
+          accelerator: merged.settings.clipboardHotkey,
+        })
+          .then((normalized) => {
+            if (cancelled) return;
+            setData((d) => ({
+              ...d,
+              settings: { ...d.settings, clipboardHotkey: normalized },
+            }));
+          })
+          .catch((err: unknown) => {
+            if (!cancelled) {
+              notify(
+                err instanceof Error
+                  ? `Clipboard shortcut unavailable: ${err.message}`
+                  : "Clipboard shortcut unavailable.",
+              );
+            }
+          });
         void invoke("set_hide_on_blur", { enabled: merged.settings.hideOnBlur }).catch(() => {});
         void invoke("set_clipboard_monitor", { enabled: merged.settings.clipboardEnabled }).catch(() => {});
         if (merged.settings.fileIndexEnabled) {
-          void invoke("start_file_index").catch(() => {});
+          void invoke("start_file_index", { roots: merged.settings.fileIndexRoots }).catch(() => {});
         }
         void refreshClipboard();
         void refreshWindows();
@@ -359,11 +424,16 @@ export function useSpotlight() {
           setSelectedIndex(0);
           setActionPanel(null);
           setConfirmState(null);
+          setPreview(null);
           if (payload?.view === "settings") {
             setView({
               name: "settings",
               settingsSection: (payload.section as SettingsSection | null) ?? "general",
             });
+          } else if (payload?.view === "clipboard") {
+            setView({ name: "clipboard" });
+          } else if (payload?.view === "help") {
+            setView({ name: "help" });
           } else {
             setView({ name: "launcher" });
           }
@@ -378,29 +448,53 @@ export function useSpotlight() {
       await register<FileIndexStatus>("file-index://progress", (progress) => {
         setFileStatus(progress);
       });
+      await register<AppEntry[]>("apps://changed", (list) => {
+        if (Array.isArray(list)) setApps(list);
+      });
+      await register<{ title?: string; body?: string; kind?: string }>("reminder://fired", (payload) => {
+        const title = payload?.title ?? "Reminder";
+        const body = payload?.body ?? "";
+        if (payload?.kind === "timer") {
+          notify(body || `${title} finished`);
+        } else if (body && body !== title) {
+          notify(`${title}: ${body}`);
+        } else {
+          notify(title);
+        }
+      });
     })().catch(() => {});
     return () => {
       closed = true;
       unlisteners.forEach((fn) => fn());
     };
-  }, [refreshClipboard, refreshFileStatus, refreshWindows]);
+  }, [notify, refreshClipboard, refreshFileStatus, refreshWindows]);
 
   /* ------------------------- debounced file search -------------------- */
   useEffect(() => {
-    const q = query.trim();
-    if (
-      !ready ||
-      !data.settings.fileIndexEnabled ||
-      view.name !== "launcher" ||
-      q.length < 2 ||
-      q.startsWith(":")
-    ) {
+    const raw = query.trim();
+    const parsed = parseSearchScopes(raw);
+    const canSearch =
+      ready &&
+      data.settings.fileIndexEnabled &&
+      view.name === "launcher" &&
+      raw.length >= 2 &&
+      !raw.startsWith(":") &&
+      allowsScope(parsed, "file") &&
+      (parsed.text.length > 0 || hasFileFilters(parsed.file));
+    if (!canSearch) {
       setFileHits([]);
       return;
     }
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      void invoke<FileHit[]>("search_files", { query: q, limit: 12 })
+      void invoke<FileHit[]>("search_files", {
+        query: parsed.text,
+        limit: parsed.scopes.has("file") ? 18 : 12,
+        ext: parsed.file.ext,
+        folder: parsed.file.folder,
+        kind: parsed.file.type,
+        modifiedDays: parsed.file.modifiedDays,
+      })
         .then((hits) => {
           if (!cancelled) setFileHits(hits);
         })
@@ -413,6 +507,27 @@ export function useSpotlight() {
       window.clearTimeout(timer);
     };
   }, [query, ready, data.settings.fileIndexEnabled, view.name]);
+
+  /* --------------------------- process search ------------------------- */
+  const processQueryActive =
+    view.name === "launcher" && parseSearchScopes(query).scopes.has("process");
+  useEffect(() => {
+    if (!ready || !processQueryActive) return;
+    if (Date.now() - processesAtRef.current < 4000 && processes.length > 0) return;
+    processesAtRef.current = Date.now();
+    let cancelled = false;
+    void invoke<ProcessInfo[]>("list_top_processes", { limit: 80 })
+      .then((list) => {
+        if (!cancelled) setProcesses(list ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setProcesses([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, processQueryActive, query]);
 
   /* ------------------------- currency detection ----------------------- */
   const conversionOutcome = detectConversion(query);
@@ -642,6 +757,68 @@ export function useSpotlight() {
     [notify],
   );
 
+  const openWithFile = useCallback(
+    async (hit: FileHit) => {
+      try {
+        await invoke("open_with_path", { path: hit.path });
+        await invoke("hide_window");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not open the Open With dialog.");
+      }
+    },
+    [notify],
+  );
+
+  const trashFile = useCallback(
+    (hit: FileHit) => {
+      requestConfirm({
+        title: `Move “${hit.name}” to the Recycle Bin?`,
+        message: `${hit.path}\n\nYou can restore it later from the Recycle Bin.`,
+        confirmLabel: "Move to Recycle Bin",
+        danger: true,
+        onConfirm: async () => {
+          await invoke("trash_path", { path: hit.path });
+          notify(`Moved “${hit.name}” to the Recycle Bin`);
+        },
+      });
+    },
+    [notify, requestConfirm],
+  );
+
+  const openPreview = useCallback(
+    async (hit: FileHit) => {
+      if (hit.isDir) {
+        await openFile(hit);
+        return;
+      }
+      setPreview({ file: hit, loading: true, data: null, error: null });
+      try {
+        const data = await invoke<FilePreview>("read_file_preview", { path: hit.path });
+        setPreview((current) =>
+          current && current.file.path === hit.path
+            ? { file: hit, loading: false, data, error: null }
+            : current,
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Could not read a preview.";
+        setPreview((current) =>
+          current && current.file.path === hit.path
+            ? { file: hit, loading: false, data: null, error: message }
+            : current,
+        );
+      }
+    },
+    [openFile],
+  );
+
+  const closePreview = useCallback(() => setPreview(null), []);
+
+  const dismissWelcome = useCallback(() => {
+    setWelcome({ open: false, firstRun: false });
+    updateSettings({ onboardingDone: true, lastSeenVersion: appInfo.version });
+    setFocusTick((t) => t + 1);
+  }, [appInfo.version, updateSettings]);
+
   const focusWindow = useCallback(
     async (win: WindowInfo) => {
       try {
@@ -676,11 +853,180 @@ export function useSpotlight() {
     [notify],
   );
 
+  const schedulePower = useCallback(
+    async (action: string, seconds: number) => {
+      try {
+        const message = await invoke<string>("schedule_power", { action, seconds });
+        notify(message);
+        setQueryState("");
+        setSelectedIndex(0);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not schedule the power action.");
+      }
+    },
+    [notify],
+  );
+
+  const cancelPower = useCallback(async () => {
+    try {
+      const message = await invoke<string>("cancel_power_timer");
+      notify(message);
+      setQueryState("");
+      setSelectedIndex(0);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not cancel the scheduled action.");
+    }
+  }, [notify]);
+
+  const createReminder = useCallback(
+    async (intent: ReminderIntent) => {
+      try {
+        const reminder = await invoke<Reminder>("add_reminder", {
+          title: intent.title,
+          body: intent.body,
+          seconds: intent.seconds,
+          kind: intent.kind,
+        });
+        const at = new Date(reminder.fireAt).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        notify(`${intent.kind === "timer" ? "Timer" : "Reminder"} set for ${at}`);
+        setQueryState("");
+        setSelectedIndex(0);
+        setActionPanel(null);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not set the reminder.");
+      }
+    },
+    [notify],
+  );
+
+  const openSettingsPage = useCallback(
+    async (page: SettingsPage) => {
+      try {
+        await invoke("open_settings_page", { uri: page.uri });
+        await invoke("hide_window");
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not open that Settings page.");
+      }
+    },
+    [notify],
+  );
+
+  const killProcess = useCallback(
+    (proc: ProcessInfo) => {
+      requestConfirm({
+        title: `End ${proc.name}?`,
+        message: `End process ${proc.name} (PID ${proc.pid}, ${proc.memoryMb.toFixed(1)} MB)? Unsaved work in that app will be lost.`,
+        confirmLabel: "End process",
+        danger: true,
+        onConfirm: async () => {
+          const message = await invoke<string>("kill_process", { pid: proc.pid });
+          notify(message);
+          try {
+            const list = await invoke<ProcessInfo[]>("list_top_processes", { limit: 80 });
+            setProcesses(list ?? []);
+            processesAtRef.current = Date.now();
+          } catch {
+            /* ignore refresh errors */
+          }
+        },
+      });
+    },
+    [notify, requestConfirm],
+  );
+
+  const testNotification = useCallback(async () => {
+    try {
+      await invoke("test_notification");
+      notify("Test notification sent");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not send a test notification.");
+    }
+  }, [notify]);
+
+  const exportBackup = useCallback(async () => {
+    try {
+      const payload = {
+        kind: "sfw-backup",
+        version: 1,
+        exportedAt: Date.now(),
+        appVersion: appInfo.version,
+        data: {
+          settings: data.settings,
+          snippets: data.snippets,
+          notes: data.notes,
+          quicklinks: data.quicklinks,
+          customCommands: data.customCommands,
+        },
+      };
+      await invoke("copy_text", { text: JSON.stringify(payload) });
+      notify("Backup copied to clipboard");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not export settings.");
+    }
+  }, [appInfo.version, data, notify]);
+
+  const importBackup = useCallback(() => {
+    requestConfirm({
+      title: "Import backup from clipboard?",
+      message:
+        "This replaces your current settings, snippets, quicklinks, notes and custom commands with the JSON backup currently on the clipboard.",
+      confirmLabel: "Import backup",
+      danger: true,
+      onConfirm: async () => {
+        const raw = await invoke<string>("read_clipboard_text");
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(raw);
+        } catch {
+          throw new Error("The clipboard does not contain valid JSON.");
+        }
+        const obj = parsed as { kind?: string; data?: unknown } | null;
+        if (!obj || obj.kind !== "sfw-backup" || !obj.data || typeof obj.data !== "object") {
+          throw new Error("That JSON is not a SpotlightForWindows backup.");
+        }
+        const merged = mergeAppData(obj.data);
+        merged.settings.startAtLogin = data.settings.startAtLogin;
+        merged.settings.onboardingDone = true;
+        merged.settings.lastSeenVersion = appInfo.version;
+        setData(merged);
+        await invoke("set_hotkey", { accelerator: merged.settings.hotkey }).catch(() => {});
+        await invoke("set_clipboard_hotkey", {
+          accelerator: merged.settings.clipboardHotkey,
+        }).catch(() => {});
+        await invoke("set_hide_on_blur", { enabled: merged.settings.hideOnBlur }).catch(() => {});
+        await invoke("set_clipboard_monitor", {
+          enabled: merged.settings.clipboardEnabled,
+        }).catch(() => {});
+        if (merged.settings.fileIndexEnabled) {
+          await invoke("start_file_index", { roots: merged.settings.fileIndexRoots }).catch(() => {});
+        }
+        notify("Backup imported");
+      },
+    });
+  }, [appInfo.version, data.settings.startAtLogin, notify, requestConfirm]);
+
   const changeHotkey = useCallback(
     async (accelerator: string): Promise<string> => {
       const normalized = await invoke<string>("set_hotkey", { accelerator });
       updateSettings({ hotkey: normalized });
       notify(`Hotkey set to ${normalized.split("+").join(" + ")}`);
+      return normalized;
+    },
+    [notify, updateSettings],
+  );
+
+  const changeClipboardHotkey = useCallback(
+    async (accelerator: string): Promise<string> => {
+      const normalized = await invoke<string>("set_clipboard_hotkey", { accelerator });
+      updateSettings({ clipboardHotkey: normalized });
+      notify(
+        normalized
+          ? `Clipboard shortcut set to ${normalized.split("+").join(" + ")}`
+          : "Clipboard shortcut disabled",
+      );
       return normalized;
     },
     [notify, updateSettings],
@@ -720,22 +1066,50 @@ export function useSpotlight() {
     async (enabled: boolean) => {
       updateSettings({ fileIndexEnabled: enabled });
       if (enabled) {
-        await invoke("start_file_index").catch(() => {});
+        await invoke("start_file_index", {
+          roots: data.settings.fileIndexRoots,
+        }).catch(() => {});
         await refreshFileStatus();
       }
     },
-    [refreshFileStatus, updateSettings],
+    [data.settings.fileIndexRoots, refreshFileStatus, updateSettings],
+  );
+
+  const applyFileIndexRoots = useCallback(
+    async (nextRoots: string[]) => {
+      const cleaned = Array.from(
+        new Set(nextRoots.map((p) => p.trim()).filter((p) => p.length > 0)),
+      );
+      try {
+        if (data.settings.fileIndexEnabled) {
+          await invoke("start_file_index", { roots: cleaned });
+          await refreshFileStatus();
+        }
+        updateSettings({ fileIndexRoots: cleaned });
+        notify(
+          cleaned.length > 0
+            ? "File search folders updated"
+            : "File search reset to default folders",
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not update file search folders.");
+      }
+    },
+    [data.settings.fileIndexEnabled, notify, refreshFileStatus, updateSettings],
   );
 
   const reindexFiles = useCallback(async () => {
     try {
-      await invoke("start_file_index");
+      await invoke("start_file_index", {
+        roots: data.settings.fileIndexRoots,
+        force: true,
+      });
       await refreshFileStatus();
       notify("Reindexing files…");
     } catch (err) {
       notify(err instanceof Error ? err.message : "Could not start file indexing.");
     }
-  }, [notify, refreshFileStatus]);
+  }, [data.settings.fileIndexRoots, notify, refreshFileStatus]);
 
   /* -------------------------- clipboard logic ------------------------- */
   const deleteClip = useCallback(
@@ -774,6 +1148,28 @@ export function useSpotlight() {
     });
   }, [notify, requestConfirm]);
 
+  const pasteClipEntry = useCallback(
+    async (entry: ClipEntry, copyOnly = false) => {
+      try {
+        if (copyOnly) {
+          await invoke("copy_clip_entry", { id: entry.id });
+          notify("Copied to clipboard");
+          return;
+        }
+        if (data.settings.pasteOnAction) {
+          await invoke("paste_clip_entry", { id: entry.id });
+        } else {
+          await invoke("copy_clip_entry", { id: entry.id });
+          await invoke("hide_window");
+          notify("Copied to clipboard");
+        }
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Clipboard action failed.");
+      }
+    },
+    [data.settings.pasteOnAction, notify],
+  );
+
   /* --------------------------- snippets etc. -------------------------- */
   const resolveSnippetText = useCallback(
     (content: string) => {
@@ -782,9 +1178,45 @@ export function useSpotlight() {
         .replaceAll("{date}", now.toLocaleDateString())
         .replaceAll("{time}", now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }))
         .replaceAll("{datetime}", now.toLocaleString())
-        .replaceAll("{clipboard}", clipboard[0]?.text ?? "");
+        .replaceAll("{clipboard}", clipboard.find((entry) => entry.kind === "text")?.text ?? "");
     },
     [clipboard],
+  );
+
+  const saveCustomCommand = useCallback(
+    (command: CustomCommand) => {
+      const updated = { ...command, updatedAt: Date.now() };
+      setData((d) => {
+        const exists = d.customCommands.some((c) => c.id === command.id);
+        return {
+          ...d,
+          customCommands: exists
+            ? d.customCommands.map((c) => (c.id === command.id ? updated : c))
+            : [...d.customCommands, updated],
+        };
+      });
+      notify("Custom command saved");
+    },
+    [notify],
+  );
+
+  const deleteCustomCommand = useCallback(
+    (id: string) => {
+      requestConfirm({
+        title: "Delete custom command?",
+        message: "This command will be removed from the launcher.",
+        confirmLabel: "Delete",
+        danger: true,
+        onConfirm: () => {
+          setData((d) => ({
+            ...d,
+            customCommands: d.customCommands.filter((c) => c.id !== id),
+          }));
+          notify("Custom command deleted");
+        },
+      });
+    },
+    [notify, requestConfirm],
   );
 
   const saveSnippet = useCallback(
@@ -975,6 +1407,7 @@ export function useSpotlight() {
       openSettings("updates");
       void checkUpdates(true);
     },
+    cancelPower: () => void cancelPower(),
     system: (action: string) => void runSystemAction(action),
     windowAction: (action: string) => void runWindowAction(action),
   };
@@ -1063,11 +1496,139 @@ export function useSpotlight() {
         run: () => void revealFile(hit),
       },
       extraActions: [
+        { id: "preview", label: "Quick preview", icon: Eye, run: () => void openPreview(hit) },
+        { id: "open-with", label: "Open with…", icon: AppWindow, run: () => void openWithFile(hit) },
         { id: "copy-path", label: "Copy full path", icon: Copy, run: () => void copyPlain(hit.path) },
         { id: "copy-name", label: "Copy file name", icon: Copy, run: () => void copyPlain(hit.name) },
+        { id: "trash", label: "Move to Recycle Bin", icon: Trash2, danger: true, run: () => trashFile(hit) },
       ],
     };
   };
+
+  const makeClipItem = (entry: ClipEntry): LauncherItem => {
+    const isImage = entry.kind === "image";
+    const isFiles = entry.kind === "files";
+    const icon = isImage ? Image : isFiles ? FolderOpen : ClipboardList;
+    const title = isImage
+      ? `Image ${entry.width ?? 0}×${entry.height ?? 0}`
+      : isFiles
+        ? entry.files.map((f) => f.split(/[\\/]/).pop() || f).join(", ")
+        : startOfFirstLine(entry.text, 80) || "(empty)";
+    const kindLabel = isImage
+      ? "Image"
+      : isFiles
+        ? `${entry.files.length} file${entry.files.length === 1 ? "" : "s"}`
+        : `${entry.text.length.toLocaleString()} chars`;
+    const pasteLabel = data.settings.pasteOnAction ? "Paste" : "Copy";
+    return {
+      id: `clip:${entry.id}`,
+      kind: "command",
+      section: "Clipboard",
+      title,
+      subtitle: `${kindLabel} · ${pasteLabel} · kept locally`,
+      icon,
+      clip: entry,
+      primaryAction: {
+        id: "paste",
+        label: data.settings.pasteOnAction ? "Paste from clipboard history" : "Copy to clipboard",
+        icon: data.settings.pasteOnAction ? ClipboardPaste : Copy,
+        run: () => void pasteClipEntry(entry),
+      },
+      secondaryAction: {
+        id: "copy",
+        label: "Copy only",
+        icon: Copy,
+        run: () => void pasteClipEntry(entry, true),
+      },
+      extraActions: [
+        {
+          id: "open-clipboard",
+          label: "Open clipboard history",
+          icon: ClipboardList,
+          run: () => openView("clipboard"),
+        },
+      ],
+    };
+  };
+
+  const makeSettingsPageItem = (page: SettingsPage): LauncherItem => ({
+    id: `settings-page:${page.id}`,
+    kind: "command",
+    section: "Windows Settings",
+    title: page.name,
+    subtitle: page.subtitle,
+    icon: Settings2,
+    primaryAction: {
+      id: "open",
+      label: "Open Windows Settings",
+      icon: Settings2,
+      run: () => void openSettingsPage(page),
+    },
+    secondaryAction: {
+      id: "copy-uri",
+      label: "Copy settings link",
+      icon: Copy,
+      run: () => void copyPlain(page.uri),
+    },
+  });
+
+  const makeCustomCommandItem = (cmd: CustomCommand): LauncherItem => ({
+    id: `custom:${cmd.id}`,
+    kind: "command",
+    section: "Custom Commands",
+    title: cmd.name,
+    subtitle: `${cmd.keyword ? `${cmd.keyword} · ` : ""}${cmd.command}`,
+    icon: SquareTerminal,
+    keywords: `${cmd.keyword} ${cmd.command}`,
+    primaryAction: {
+      id: "run",
+      label: "Run command",
+      icon: SquareTerminal,
+      run: () => {
+        void invoke("run_custom_command", { command: cmd.command })
+          .then(() => invoke("hide_window"))
+          .catch((err: unknown) =>
+            notify(err instanceof Error ? err.message : "Could not run the custom command."),
+          );
+      },
+    },
+    secondaryAction: {
+      id: "copy",
+      label: "Copy command",
+      icon: Copy,
+      run: () => void copyPlain(cmd.command),
+    },
+    extraActions: [
+      { id: "edit", label: "Edit custom commands", icon: SettingsIcon, run: () => openSettings("commands") },
+    ],
+  });
+
+  const makeProcessItem = (proc: ProcessInfo): LauncherItem => ({
+    id: `process:${proc.pid}`,
+    kind: "command",
+    section: "Processes",
+    title: proc.name,
+    subtitle: `PID ${proc.pid} · ${proc.memoryMb.toFixed(1)} MB`,
+    icon: Activity,
+    badge: "Confirm",
+    keywords: `process ${proc.pid} ${proc.exePath ?? ""}`,
+    primaryAction: {
+      id: "end",
+      label: "End process",
+      icon: Trash2,
+      danger: true,
+      run: () => killProcess(proc),
+    },
+    extraActions: [
+      { id: "copy-pid", label: "Copy PID", icon: Copy, run: () => void copyPlain(String(proc.pid)) },
+      {
+        id: "copy-name",
+        label: "Copy process name",
+        icon: Copy,
+        run: () => void copyPlain(proc.name),
+      },
+    ],
+  });
 
   const makeWindowItem = (win: WindowInfo): LauncherItem => ({
     id: `window:${win.hwnd}`,
@@ -1190,11 +1751,14 @@ export function useSpotlight() {
   });
 
   const buildResults = (): LauncherItem[] => {
-    const q = query.trim();
+    const rawQuery = query.trim();
+    const parsed = parseSearchScopes(rawQuery);
+    const q = parsed.text;
     const qLower = q.toLowerCase();
+    const restrict = parsed.scopes.size > 0;
 
     /* Empty query — show a calm home with quick actions and apps */
-    if (!q) {
+    if (!rawQuery) {
       const quick = commands
         .filter((c) => c.quickAction)
         .map((c) => makeCommandItem(c, "Quick Actions"));
@@ -1217,8 +1781,8 @@ export function useSpotlight() {
     }
 
     /* Emoji mode */
-    if (q.startsWith(":")) {
-      const emojiQuery = q.slice(1).trim();
+    if (rawQuery.startsWith(":")) {
+      const emojiQuery = rawQuery.slice(1).trim();
       const scored = UNIQUE_EMOJIS.map((entry) => {
         let score = emojiScore(emojiQuery, entry);
         if (score > 0) {
@@ -1255,314 +1819,500 @@ export function useSpotlight() {
       return items;
     }
 
+    /* Process mode: `ps chrome` or `process:` */
+    if (parsed.scopes.has("process")) {
+      return processes
+        .filter((proc) => {
+          if (!qLower) return true;
+          return (
+            proc.name.toLowerCase().includes(qLower) ||
+            String(proc.pid).includes(qLower) ||
+            (proc.exePath ?? "").toLowerCase().includes(qLower)
+          );
+        })
+        .slice(0, 10)
+        .map(makeProcessItem);
+    }
+
     const inlineItems: LauncherItem[] = [];
 
-    // URL detection
-    if (/^(https?:\/\/|www\.)\S+$/i.test(q)) {
-      const url = q.startsWith("http") ? q : `https://${q}`;
-      inlineItems.push({
-        id: `url:${url}`,
-        kind: "web",
-        section: "Quick Look",
-        title: `Open ${q}`,
-        subtitle: hostnameOf(url),
-        icon: Globe,
-        url,
-        primaryAction: {
-          id: "open",
-          label: "Open in Browser",
-          icon: Globe,
-          run: () => void openUrl(url),
-        },
-        secondaryAction: {
-          id: "copy",
-          label: "Copy URL",
-          icon: Copy,
-          run: () => void copyPlain(url),
-        },
-      });
-    }
-
-    // Calculator
-    const calc = tryCalculate(q);
-    if (calc) {
-      const copyValue = numericCopy(calc.value);
-      inlineItems.push({
-        id: `calc:${calc.input}`,
-        kind: "calc",
-        section: "Calculator",
-        title: calc.display,
-        subtitle: calc.input,
-        icon: Calculator,
-        calcRaw: copyValue,
-        primaryAction: {
-          id: "primary",
-          label: data.settings.pasteOnAction ? "Paste result" : "Copy result",
-          icon: data.settings.pasteOnAction ? ClipboardPaste : Copy,
-          run: () => void outputText(copyValue, { successMessage: "Copied result" }),
-        },
-        secondaryAction: {
-          id: "copy",
-          label: "Copy only",
-          icon: Copy,
-          run: () => void outputText(copyValue, { copyOnly: true, successMessage: "Copied result" }),
-        },
-        extraActions: [
-          { id: "copy-expr", label: "Copy expression", icon: Copy, run: () => void copyPlain(calc.input) },
-        ],
-      });
-    }
-
-    // Unit / currency conversions
-    const conv = detectConversion(q);
-    if (conv?.kind === "conversion") {
-      const copyValue = `${formatNumber(conv.value, 6)} ${conv.toLabel}`;
-      inlineItems.push({
-        id: `conv:${conv.input}`,
-        kind: "conversion",
-        section: "Calculator",
-        title: `${formatNumber(conv.value, 6)} ${conv.toLabel}`,
-        subtitle: `${formatNumber(conv.amount, 6)} ${conv.fromLabel} · ${conv.category}`,
-        icon: Calculator,
-        calcRaw: copyValue,
-        primaryAction: {
-          id: "primary",
-          label: data.settings.pasteOnAction ? "Paste result" : "Copy result",
-          icon: data.settings.pasteOnAction ? ClipboardPaste : Copy,
-          run: () => void outputText(copyValue, { successMessage: "Copied result" }),
-        },
-        secondaryAction: {
-          id: "copy",
-          label: "Copy only",
-          icon: Copy,
-          run: () => void outputText(copyValue, { copyOnly: true, successMessage: "Copied result" }),
-        },
-        extraActions: [
-          { id: "copy-full", label: "Copy full equation", icon: Copy, run: () => void copyPlain(conv.display) },
-        ],
-      });
-    } else if (conv?.kind === "currency") {
-      if (currencyRates) {
-        const converted = convertCurrencyWithRates(conv, currencyRates);
-        if (converted) {
-          const copyValue = `${formatNumber(converted.value, 2)} ${converted.toLabel}`;
-          inlineItems.push({
-            id: `currency:${converted.input}`,
-            kind: "conversion",
-            section: "Calculator",
-            title: `${formatNumber(converted.value, 2)} ${converted.toLabel}`,
-            subtitle: `${formatNumber(converted.amount, 2)} ${converted.fromLabel} · Currency`,
-            icon: Calculator,
-            calcRaw: copyValue,
-            primaryAction: {
-              id: "primary",
-              label: data.settings.pasteOnAction ? "Paste result" : "Copy result",
-              icon: data.settings.pasteOnAction ? ClipboardPaste : Copy,
-              run: () => void outputText(copyValue, { successMessage: "Copied result" }),
-            },
-            secondaryAction: {
-              id: "copy",
-              label: "Copy only",
-              icon: Copy,
-              run: () => void outputText(copyValue, { copyOnly: true, successMessage: "Copied result" }),
-            },
-            extraActions: [
-              { id: "copy-full", label: "Copy full equation", icon: Copy, run: () => void copyPlain(converted.display) },
-            ],
-          });
-        }
-      } else {
+    if (!restrict) {
+      // Help shortcut
+      if (rawQuery === "?" || rawQuery.toLowerCase() === "?help") {
         inlineItems.push({
-          id: "currency-pending",
-          kind: "conversion",
-          section: "Calculator",
-          title: currencyError ? "Exchange rates unavailable" : "Converting currency…",
-          subtitle: currencyError ?? "Fetching live rates from open.er-api.com",
-          icon: Calculator,
+          id: "help-shortcut",
+          kind: "command",
+          section: "Quick Look",
+          title: "Help & Shortcuts",
+          subtitle: "Search prefixes, file filters, keyboard shortcuts and tips",
+          icon: CircleHelp,
           primaryAction: {
-            id: "retry",
-            label: currencyError ? "Retry" : "Please wait",
-            icon: Calculator,
-            run: () => {
-              if (currencyError) {
-                setCurrencyError(null);
-              }
-            },
+            id: "open",
+            label: "Open help",
+            icon: CircleHelp,
+            run: () => openView("help"),
           },
         });
       }
-    }
 
-    // Inline hex color
-    const hex = looksLikeColor(q);
-    if (hex) {
-      const info = parseColor(hex);
-      inlineItems.push({
-        id: `color:${hex}`,
-        kind: "color",
-        section: "Quick Look",
-        title: hex,
-        subtitle: "Color — Enter to copy hex",
-        icon: Palette,
-        colorHex: hex,
-        primaryAction: {
-          id: "copy-hex",
-          label: "Copy hex",
-          icon: Copy,
-          run: () => void outputText(hex, { copyOnly: true, successMessage: "Copied hex color" }),
-        },
-        secondaryAction: info
-          ? {
-              id: "copy-rgb",
-              label: "Copy RGB",
-              icon: Copy,
-              run: () => void copyPlain(info.rgbString),
-            }
-          : undefined,
-        extraActions: [
-          { id: "open-color", label: "Open Color Converter", icon: Palette, run: () => openTool("color") },
-        ],
-      });
-    }
-
-    // Inline Unix timestamp
-    const unixMs = looksLikeUnixTimestamp(q);
-    if (unixMs !== null) {
-      const info = describeTimestamp(q);
-      if (info.valid) {
+      // URL detection
+      if (/^(https?:\/\/|www\.)\S+$/i.test(q)) {
+        const url = q.startsWith("http") ? q : `https://${q}`;
         inlineItems.push({
-          id: `ts:${q}`,
-          kind: "timestamp",
+          id: `url:${url}`,
+          kind: "web",
           section: "Quick Look",
-          title: info.local ?? q,
-          subtitle: `Unix timestamp ${q}`,
-          icon: Clock,
-          timestamp: { ...info, raw: q },
+          title: `Open ${q}`,
+          subtitle: hostnameOf(url),
+          icon: Globe,
+          url,
           primaryAction: {
-            id: "copy-iso",
-            label: "Copy ISO date",
-            icon: Copy,
-            run: () => void copyPlain(info.iso ?? q),
+            id: "open",
+            label: "Open in Browser",
+            icon: Globe,
+            run: () => void openUrl(url),
           },
           secondaryAction: {
-            id: "copy-seconds",
-            label: "Copy Unix seconds",
+            id: "copy",
+            label: "Copy URL",
             icon: Copy,
-            run: () => void copyPlain(String(info.unixSeconds ?? q)),
+            run: () => void copyPlain(url),
+          },
+        });
+      }
+
+      // Natural language: timers, reminders and scheduled power actions
+      const intent = parseNlpIntent(q);
+      if (intent?.kind === "power") {
+        inlineItems.push({
+          id: `power:${intent.action}:${intent.seconds}`,
+          kind: "command",
+          section: "Quick Actions",
+          title: intent.label,
+          subtitle: "Schedules a Windows power action. Use “cancel shutdown” to abort.",
+          icon: Power,
+          badge: "Timer",
+          primaryAction: {
+            id: "schedule",
+            label: "Schedule action",
+            icon: Power,
+            run: () => void schedulePower(intent.action, intent.seconds),
+          },
+        });
+      } else if (intent?.kind === "reminder" || intent?.kind === "timer") {
+        const at = new Date(Date.now() + intent.seconds * 1000).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        inlineItems.push({
+          id: `${intent.kind}:${intent.seconds}:${intent.body}`,
+          kind: "command",
+          section: intent.kind === "timer" ? "Timer" : "Reminders",
+          title: intent.label,
+          subtitle: `Windows notification at ${at}`,
+          icon: intent.kind === "timer" ? Timer : Bell,
+          primaryAction: {
+            id: "create",
+            label: intent.kind === "timer" ? "Start timer" : "Set reminder",
+            icon: intent.kind === "timer" ? Timer : Bell,
+            run: () => void createReminder(intent),
+          },
+        });
+      }
+
+      // Calculator
+      const calc = tryCalculate(q);
+      if (calc) {
+        const copyValue = numericCopy(calc.value);
+        inlineItems.push({
+          id: `calc:${calc.input}`,
+          kind: "calc",
+          section: "Calculator",
+          title: calc.display,
+          subtitle: calc.input,
+          icon: Calculator,
+          calcRaw: copyValue,
+          primaryAction: {
+            id: "primary",
+            label: data.settings.pasteOnAction ? "Paste result" : "Copy result",
+            icon: data.settings.pasteOnAction ? ClipboardPaste : Copy,
+            run: () => void outputText(copyValue, { successMessage: "Copied result" }),
+          },
+          secondaryAction: {
+            id: "copy",
+            label: "Copy only",
+            icon: Copy,
+            run: () => void outputText(copyValue, { copyOnly: true, successMessage: "Copied result" }),
           },
           extraActions: [
-            { id: "open-ts", label: "Open Timestamp Converter", icon: Clock, run: () => openTool("timestamp") },
+            { id: "copy-expr", label: "Copy expression", icon: Copy, run: () => void copyPlain(calc.input) },
           ],
         });
+      }
+
+      // Unit / currency conversions
+      const conv = detectConversion(q);
+      if (conv?.kind === "conversion") {
+        const copyValue = `${formatNumber(conv.value, 6)} ${conv.toLabel}`;
+        inlineItems.push({
+          id: `conv:${conv.input}`,
+          kind: "conversion",
+          section: "Calculator",
+          title: `${formatNumber(conv.value, 6)} ${conv.toLabel}`,
+          subtitle: `${formatNumber(conv.amount, 6)} ${conv.fromLabel} · ${conv.category}`,
+          icon: Calculator,
+          calcRaw: copyValue,
+          primaryAction: {
+            id: "primary",
+            label: data.settings.pasteOnAction ? "Paste result" : "Copy result",
+            icon: data.settings.pasteOnAction ? ClipboardPaste : Copy,
+            run: () => void outputText(copyValue, { successMessage: "Copied result" }),
+          },
+          secondaryAction: {
+            id: "copy",
+            label: "Copy only",
+            icon: Copy,
+            run: () => void outputText(copyValue, { copyOnly: true, successMessage: "Copied result" }),
+          },
+          extraActions: [
+            { id: "copy-full", label: "Copy full equation", icon: Copy, run: () => void copyPlain(conv.display) },
+          ],
+        });
+      } else if (conv?.kind === "currency") {
+        if (currencyRates) {
+          const converted = convertCurrencyWithRates(conv, currencyRates);
+          if (converted) {
+            const copyValue = `${formatNumber(converted.value, 2)} ${converted.toLabel}`;
+            inlineItems.push({
+              id: `currency:${converted.input}`,
+              kind: "conversion",
+              section: "Calculator",
+              title: `${formatNumber(converted.value, 2)} ${converted.toLabel}`,
+              subtitle: `${formatNumber(converted.amount, 2)} ${converted.fromLabel} · Currency`,
+              icon: Calculator,
+              calcRaw: copyValue,
+              primaryAction: {
+                id: "primary",
+                label: data.settings.pasteOnAction ? "Paste result" : "Copy result",
+                icon: data.settings.pasteOnAction ? ClipboardPaste : Copy,
+                run: () => void outputText(copyValue, { successMessage: "Copied result" }),
+              },
+              secondaryAction: {
+                id: "copy",
+                label: "Copy only",
+                icon: Copy,
+                run: () => void outputText(copyValue, { copyOnly: true, successMessage: "Copied result" }),
+              },
+              extraActions: [
+                { id: "copy-full", label: "Copy full equation", icon: Copy, run: () => void copyPlain(converted.display) },
+              ],
+            });
+          }
+        } else {
+          inlineItems.push({
+            id: "currency-pending",
+            kind: "conversion",
+            section: "Calculator",
+            title: currencyError ? "Exchange rates unavailable" : "Converting currency…",
+            subtitle: currencyError ?? "Fetching live rates from open.er-api.com",
+            icon: Calculator,
+            primaryAction: {
+              id: "retry",
+              label: currencyError ? "Retry" : "Please wait",
+              icon: Calculator,
+              run: () => {
+                if (currencyError) setCurrencyError(null);
+              },
+            },
+          });
+        }
+      }
+
+      // Inline hex color
+      const hex = looksLikeColor(q);
+      if (hex) {
+        const info = parseColor(hex);
+        inlineItems.push({
+          id: `color:${hex}`,
+          kind: "color",
+          section: "Quick Look",
+          title: hex,
+          subtitle: "Color — Enter to copy hex",
+          icon: Palette,
+          colorHex: hex,
+          primaryAction: {
+            id: "copy-hex",
+            label: "Copy hex",
+            icon: Copy,
+            run: () => void outputText(hex, { copyOnly: true, successMessage: "Copied hex color" }),
+          },
+          secondaryAction: info
+            ? {
+                id: "copy-rgb",
+                label: "Copy RGB",
+                icon: Copy,
+                run: () => void copyPlain(info.rgbString),
+              }
+            : undefined,
+          extraActions: [
+            { id: "open-color", label: "Open Color Converter", icon: Palette, run: () => openTool("color") },
+          ],
+        });
+      }
+
+      // Inline Unix timestamp
+      const unixMs = looksLikeUnixTimestamp(q);
+      if (unixMs !== null) {
+        const info = describeTimestamp(q);
+        if (info.valid) {
+          inlineItems.push({
+            id: `ts:${q}`,
+            kind: "timestamp",
+            section: "Quick Look",
+            title: info.local ?? q,
+            subtitle: `Unix timestamp ${q}`,
+            icon: Clock,
+            timestamp: { ...info, raw: q },
+            primaryAction: {
+              id: "copy-iso",
+              label: "Copy ISO date",
+              icon: Copy,
+              run: () => void copyPlain(info.iso ?? q),
+            },
+            secondaryAction: {
+              id: "copy-seconds",
+              label: "Copy Unix seconds",
+              icon: Copy,
+              run: () => void copyPlain(String(info.unixSeconds ?? q)),
+            },
+            extraActions: [
+              { id: "open-ts", label: "Open Timestamp Converter", icon: Clock, run: () => openTool("timestamp") },
+            ],
+          });
+        }
       }
     }
 
     /* Apps */
-    const appScored = apps
-      .map((app) => {
-        const base = fuzzyScore(q, app.name);
-        // Pure scattered-subsequence matches are too noisy for apps; require
-        // at least a real substring/prefix match in the name.
-        if (base <= 60) return { app, score: 0 };
-        let score = base;
-        if (data.recents.includes(app.id)) score += 12;
-        score += Math.min((data.usage[app.id] ?? 0) * 2, 24);
-        return { app, score };
-      })
-      .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 6);
-    const appItems = appScored.map(({ app }) => makeAppItem(app, "Applications"));
+    let appItems: LauncherItem[] = [];
+    if (allowsScope(parsed, "app")) {
+      if (!q) {
+        appItems = [...apps]
+          .sort(
+            (a, b) =>
+              Number(data.recents.includes(b.id)) - Number(data.recents.includes(a.id)) ||
+              (data.usage[b.id] ?? 0) - (data.usage[a.id] ?? 0) ||
+              a.name.localeCompare(b.name),
+          )
+          .slice(0, 12)
+          .map((app) => makeAppItem(app, "Applications"));
+      } else {
+        const appLimit = parsed.scopes.has("app") ? 10 : 6;
+        const minScore = parsed.scopes.has("app") && parsed.scopes.size === 1 ? 40 : 60;
+        const appScored = apps
+          .map((app) => {
+            const base = fuzzyScore(q, app.name);
+            // Pure scattered-subsequence matches are too noisy for apps; require
+            // at least a real substring/prefix match in the name.
+            if (base <= minScore) return { app, score: 0 };
+            let score = base;
+            if (data.recents.includes(app.id)) score += 12;
+            score += Math.min((data.usage[app.id] ?? 0) * 2, 24);
+            return { app, score };
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, appLimit);
+        appItems = appScored.map(({ app }) => makeAppItem(app, "Applications"));
+      }
+    }
 
     /* Commands by group */
-    const scoredCommands = commands
-      .map((spec) => ({
-        spec,
-        score: scoreBest(q, spec.title, spec.subtitle, spec.keywords),
+    let commandItems: LauncherItem[] = [];
+    if (allowsScope(parsed, "cmd")) {
+      if (!q) {
+        commandItems = commands.slice(0, 14).map((spec) => makeCommandItem(spec));
+      } else {
+        const cmdOnly = parsed.scopes.has("cmd") && parsed.scopes.size === 1;
+        const minScore = cmdOnly ? 50 : 75;
+        const scoredCommands = commands
+          .map((spec) => ({
+            spec,
+            score: scoreBest(q, spec.title, spec.subtitle, spec.keywords),
+          }))
+          .filter((x) => x.score > minScore)
+          .sort((a, b) => b.score - a.score);
+        const order = ["general", "tool", "window", "system"] as const;
+        const groupLimits: Record<(typeof order)[number], number> = {
+          general: cmdOnly ? 10 : 6,
+          tool: cmdOnly ? 10 : 8,
+          window: cmdOnly ? 12 : 8,
+          system: cmdOnly ? 14 : 8,
+        };
+        const groupTopScore = (group: (typeof order)[number]) =>
+          scoredCommands
+            .filter((x) => x.spec.group === group)
+            .reduce((best, x) => Math.max(best, x.score), 0);
+        const orderedGroups = [...order].sort((a, b) => groupTopScore(b) - groupTopScore(a));
+        for (const group of orderedGroups) {
+          scoredCommands
+            .filter((x) => x.spec.group === group)
+            .slice(0, groupLimits[group])
+            .forEach(({ spec }) => commandItems.push(makeCommandItem(spec)));
+        }
+      }
+    }
+
+    /* Custom commands */
+    let customCommandItems: LauncherItem[] = [];
+    if (allowsScope(parsed, "cmd") || !restrict) {
+      const scoredCustom = data.customCommands
+        .map((cmd) => {
+          const kw = cmd.keyword.trim().toLowerCase();
+          let score = q ? scoreBest(q, cmd.name, cmd.keyword, cmd.command.slice(0, 160)) : 1;
+          if (q && kw && (qLower === kw || qLower.startsWith(`${kw} `))) score = Math.max(score, 320);
+          return { cmd, score };
+        })
+        .filter((x) => (q ? x.score > 55 : true))
+        .sort((a, b) => b.score - a.score)
+        .slice(0, q ? 4 : 8);
+      customCommandItems = scoredCustom.map(({ cmd }) => makeCustomCommandItem(cmd));
+    }
+
+    /* Windows Settings pages */
+    let settingsPageItems: LauncherItem[] = [];
+    if (q && (allowsScope(parsed, "cmd") || !restrict)) {
+      const minScore = parsed.scopes.has("cmd") ? 55 : 72;
+      settingsPageItems = WINDOWS_SETTINGS_PAGES.map((page) => ({
+        page,
+        score: scoreBest(q, page.name, page.subtitle, page.keywords),
       }))
-      .filter((x) => x.score > 75)
-      .sort((a, b) => b.score - a.score);
-    const order = ["general", "tool", "window", "system"] as const;
-    const commandItems: LauncherItem[] = [];
-    const groupLimits: Record<(typeof order)[number], number> = {
-      general: 6,
-      tool: 8,
-      window: 8,
-      system: 8,
-    };
-    const groupTopScore = (group: (typeof order)[number]) =>
-      scoredCommands
-        .filter((x) => x.spec.group === group)
-        .reduce((best, x) => Math.max(best, x.score), 0);
-    const orderedGroups = [...order].sort((a, b) => groupTopScore(b) - groupTopScore(a));
-    for (const group of orderedGroups) {
-      scoredCommands
-        .filter((x) => x.spec.group === group)
-        .slice(0, groupLimits[group])
-        .forEach(({ spec }) => commandItems.push(makeCommandItem(spec)));
+        .filter((x) => x.score > minScore)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3)
+        .map(({ page }) => makeSettingsPageItem(page));
     }
 
     /* Files */
-    const fileItems = fileHits.slice(0, 6).map(makeFileItem);
+    const fileItems: LauncherItem[] = allowsScope(parsed, "file")
+      ? fileHits.slice(0, parsed.scopes.has("file") ? 10 : 6).map(makeFileItem)
+      : [];
+
+    /* Clipboard history */
+    let clipItems: LauncherItem[] = [];
+    if (allowsScope(parsed, "clip")) {
+      const clipLimit = parsed.scopes.has("clip") ? 10 : 4;
+      if (!q && parsed.scopes.has("clip")) {
+        clipItems = clipboard.slice(0, clipLimit).map(makeClipItem);
+      } else if (q) {
+        const tokens = qLower.split(/\s+/).filter(Boolean);
+        clipItems = clipboard
+          .map((entry, index) => {
+            const hay = [
+              entry.text,
+              entry.files.join(" "),
+              entry.kind,
+              entry.kind === "image" ? "image picture screenshot" : "",
+            ]
+              .join(" ")
+              .toLowerCase();
+            const matched = tokens.every((token) => hay.includes(token));
+            return { entry, score: matched ? 100 - index : 0 };
+          })
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, clipLimit)
+          .map(({ entry }) => makeClipItem(entry));
+      }
+    }
 
     /* Snippets */
-    const snippetItems = data.snippets
-      .map((s) => ({
-        s,
-        score: scoreBest(q, s.name, s.keyword, startOfFirstLine(s.content, 200)),
-      }))
-      .filter((x) => x.score > 65)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4)
-      .map(({ s }) => makeSnippetItem(s));
+    let snippetItems: LauncherItem[] = [];
+    if (allowsScope(parsed, "snip")) {
+      if (!q) {
+        if (parsed.scopes.has("snip")) snippetItems = data.snippets.slice(0, 10).map(makeSnippetItem);
+      } else {
+        snippetItems = data.snippets
+          .map((s) => ({
+            s,
+            score: scoreBest(q, s.name, s.keyword, startOfFirstLine(s.content, 200)),
+          }))
+          .filter((x) => x.score > 65)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 4)
+          .map(({ s }) => makeSnippetItem(s));
+      }
+    }
 
     /* Notes */
-    const noteItems = data.notes
-      .map((n) => ({
-        n,
-        score: scoreBest(q, n.title, startOfFirstLine(n.body, 200)),
-      }))
-      .filter((x) => x.score > 65)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4)
-      .map(({ n }) => makeNoteItem(n));
+    let noteItems: LauncherItem[] = [];
+    if (allowsScope(parsed, "note")) {
+      if (!q) {
+        if (parsed.scopes.has("note")) noteItems = data.notes.slice(0, 10).map(makeNoteItem);
+      } else {
+        noteItems = data.notes
+          .map((n) => ({
+            n,
+            score: scoreBest(q, n.title, startOfFirstLine(n.body, 200)),
+          }))
+          .filter((x) => x.score > 65)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 4)
+          .map(({ n }) => makeNoteItem(n));
+      }
+    }
 
     /* Quicklinks: keyword expansion plus normal matching */
     const dynamicQuicklinks: LauncherItem[] = [];
     const dynamicIds = new Set<string>();
-    for (const ql of data.quicklinks) {
-      const kw = ql.keyword.trim().toLowerCase();
-      if (!kw) continue;
-      if (qLower === kw || qLower.startsWith(`${kw} `)) {
-        const arg = q.slice(kw.length).trim();
-        const url = buildQuicklinkUrl(ql.url, arg);
-        const title = arg ? `Search ${ql.name} for “${arg}”` : `Open ${ql.name}`;
-        dynamicQuicklinks.push(makeQuicklinkItem(ql, title, url));
-        dynamicIds.add(ql.id);
+    if (qLower && allowsScope(parsed, "link")) {
+      for (const ql of data.quicklinks) {
+        const kw = ql.keyword.trim().toLowerCase();
+        if (!kw) continue;
+        if (qLower === kw || qLower.startsWith(`${kw} `)) {
+          const arg = q.slice(kw.length).trim();
+          const url = buildQuicklinkUrl(ql.url, arg);
+          const title = arg ? `Search ${ql.name} for “${arg}”` : `Open ${ql.name}`;
+          dynamicQuicklinks.push(makeQuicklinkItem(ql, title, url));
+          dynamicIds.add(ql.id);
+        }
       }
     }
-    const quicklinkItems = data.quicklinks
-      .filter((ql) => !dynamicIds.has(ql.id))
-      .map((ql) => ({
-        ql,
-        score: scoreBest(q, ql.name, ql.keyword, hostnameOf(ql.url)),
-      }))
-      .filter((x) => x.score > 65)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 4)
-      .map(({ ql }) => makeQuicklinkItem(ql, ql.name, buildQuicklinkUrl(ql.url, "")));
+    let quicklinkItems: LauncherItem[] = [];
+    if (allowsScope(parsed, "link")) {
+      if (!q) {
+        if (parsed.scopes.has("link")) {
+          quicklinkItems = data.quicklinks.slice(0, 12).map((ql) =>
+            makeQuicklinkItem(ql, ql.name, buildQuicklinkUrl(ql.url, "")),
+          );
+        }
+      } else {
+        quicklinkItems = data.quicklinks
+          .filter((ql) => !dynamicIds.has(ql.id))
+          .map((ql) => ({
+            ql,
+            score: scoreBest(q, ql.name, ql.keyword, hostnameOf(ql.url)),
+          }))
+          .filter((x) => x.score > 65)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 4)
+          .map(({ ql }) => makeQuicklinkItem(ql, ql.name, buildQuicklinkUrl(ql.url, "")));
+      }
+    }
 
     /* Open windows */
-    const windowItems = windows
-      .map((w) => ({ w, score: scoreBest(q, w.title, w.process.replace(/\.exe$/i, "")) }))
-      .filter((x) => x.score > 65)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 3)
-      .map(({ w }) => makeWindowItem(w));
+    const windowItems = restrict
+      ? []
+      : windows
+          .map((w) => ({ w, score: scoreBest(q, w.title, w.process.replace(/\.exe$/i, "")) }))
+          .filter((x) => x.score > 65)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 3)
+          .map(({ w }) => makeWindowItem(w));
 
     /* Web fallback */
     const webItems: LauncherItem[] = [];
-    if (q.length >= 2) {
+    if (!restrict && q.length >= 2) {
       const encoded = encodeURIComponent(q);
       webItems.push(
         makeWebItem(`Search Google for “${q}”`, `https://www.google.com/search?q=${encoded}`, Search),
@@ -1575,7 +2325,10 @@ export function useSpotlight() {
       ...inlineItems,
       ...appItems,
       ...commandItems,
+      ...customCommandItems,
+      ...settingsPageItems,
       ...fileItems,
+      ...clipItems,
       ...snippetItems,
       ...dynamicQuicklinks,
       ...quicklinkItems,
@@ -1584,6 +2337,7 @@ export function useSpotlight() {
       ...webItems,
     ];
   };
+
 
   const results = buildResults();
   const clampedIndex = Math.min(selectedIndex, Math.max(results.length - 1, 0));
@@ -1664,6 +2418,12 @@ export function useSpotlight() {
     toast,
     notify,
     focusTick,
+    preview,
+    openPreview,
+    closePreview,
+    welcome,
+    dismissWelcome,
+    processes,
     updateState,
     checkUpdates,
     downloadAndInstallUpdate,
@@ -1671,10 +2431,12 @@ export function useSpotlight() {
     // settings actions
     updateSettings,
     changeHotkey,
+    changeClipboardHotkey,
     applyHideOnBlur,
     applyClipboardEnabled,
     applyStartAtLogin,
     applyFileIndexEnabled,
+    applyFileIndexRoots,
     reindexFiles,
     // content actions
     outputText,
@@ -1682,12 +2444,25 @@ export function useSpotlight() {
     openUrl,
     openFile,
     revealFile,
+    openWithFile,
+    trashFile,
     focusWindow,
     runSystemAction,
     runWindowAction,
+    schedulePower,
+    cancelPower,
+    createReminder,
+    openSettingsPage,
+    killProcess,
+    testNotification,
+    exportBackup,
+    importBackup,
+    saveCustomCommand,
+    deleteCustomCommand,
     deleteClip,
     togglePinClip,
     clearUnpinnedClips,
+    pasteClipEntry,
     saveSnippet,
     deleteSnippet,
     saveQuicklink,

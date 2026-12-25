@@ -1,8 +1,12 @@
 mod apps;
 mod clipboard;
+mod custom;
+mod diagnostics;
 mod files;
 mod hotkey;
 mod icons;
+mod processes;
+mod reminders;
 mod store;
 mod system;
 mod updates;
@@ -32,7 +36,9 @@ pub struct AppState {
     pub clipboard: Mutex<clipboard::ClipboardStore>,
     pub apps: Mutex<Option<Vec<apps::AppEntry>>>,
     pub icon_cache: icons::IconCache,
+    pub reminders: Mutex<Vec<reminders::Reminder>>,
     pub initial_hotkey: String,
+    pub clipboard_hotkey: String,
     pub hide_guard_until: AtomicU64,
     pub focused_at: AtomicU64,
 }
@@ -40,6 +46,7 @@ pub struct AppState {
 impl AppState {
     fn load() -> Self {
         let mut hotkey = "Win+Space".to_string();
+        let mut clipboard_hotkey = "Alt+Shift+V".to_string();
         let mut hide_on_blur = true;
         let mut clipboard_enabled = true;
         if let Ok(raw) = fs::read_to_string(store::store_path()) {
@@ -49,6 +56,9 @@ impl AppState {
                         if !h.trim().is_empty() {
                             hotkey = h.to_string();
                         }
+                    }
+                    if let Some(h) = settings.get("clipboardHotkey").and_then(|v| v.as_str()) {
+                        clipboard_hotkey = h.to_string();
                     }
                     if let Some(v) = settings.get("hideOnBlur").and_then(|v| v.as_bool()) {
                         hide_on_blur = v;
@@ -68,11 +78,13 @@ impl AppState {
             file_index: Mutex::new(files::FileIndexState::default()),
             clipboard: Mutex::new(clipboard::ClipboardStore {
                 entries,
-                last_text: None,
+                last_signature: None,
             }),
             apps: Mutex::new(None),
             icon_cache: icons::IconCache::default(),
+            reminders: Mutex::new(reminders::load_reminders()),
             initial_hotkey: hotkey,
+            clipboard_hotkey,
             hide_guard_until: AtomicU64::new(0),
             focused_at: AtomicU64::new(0),
         }
@@ -99,10 +111,22 @@ fn get_app_info() -> AppInfo {
 }
 
 fn position_window(window: &tauri::WebviewWindow, width: f64, height: f64) -> Result<(), String> {
-    let monitor = window
-        .primary_monitor()
-        .ok()
-        .flatten()
+    // Open on the monitor that currently contains the mouse cursor, falling
+    // back to the primary monitor. This makes multi-monitor setups feel native.
+    let monitors = window.available_monitors().unwrap_or_default();
+    let cursor = window.cursor_position().ok();
+    let cursor_monitor = cursor.and_then(|c| {
+        monitors.into_iter().find(|m| {
+            let p = m.position();
+            let s = m.size();
+            c.x >= p.x as f64
+                && c.x < (p.x + s.width as i32) as f64
+                && c.y >= p.y as f64
+                && c.y < (p.y + s.height as i32) as f64
+        })
+    });
+    let monitor = cursor_monitor
+        .or_else(|| window.primary_monitor().ok().flatten())
         .or_else(|| window.current_monitor().ok().flatten());
     let (pos, size, scale) = if let Some(monitor) = monitor {
         (
@@ -157,6 +181,7 @@ pub fn show_launcher_window(app: &AppHandle, view: Option<&str>, section: Option
     }
     let (w, h) = match view {
         Some("settings") => (1000.0, 660.0),
+        Some("help") => (920.0, 660.0),
         _ => (860.0, 600.0),
     };
     let _ = position_window(&window, w, h);
@@ -332,11 +357,12 @@ fn window_action(app: AppHandle, state: State<'_, AppState>, action: String) -> 
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Open SpotlightForWindows", true, None::<&str>)?;
+    let clipboard = MenuItem::with_id(app, "clipboard", "Clipboard History", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for Updates", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&show, &settings, &updates, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &clipboard, &settings, &updates, &sep, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("main-tray")
         .tooltip("SpotlightForWindows")
@@ -344,6 +370,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_launcher_window(app, None, None),
+            "clipboard" => show_launcher_window(app, Some("clipboard"), None),
             "settings" => show_launcher_window(app, Some("settings"), None),
             "updates" => show_launcher_window(app, Some("settings"), Some("updates")),
             "quit" => {
@@ -387,8 +414,13 @@ pub fn run() {
             let handle = app.handle().clone();
             setup_tray(app)?;
             clipboard::start_monitor(handle.clone());
-            let hotkey_value = app.state::<AppState>().initial_hotkey.clone();
-            hotkey::install(handle.clone(), &hotkey_value);
+            reminders::start_scheduler(handle.clone());
+            let (hotkey_value, clipboard_hotkey) = {
+                let state = app.state::<AppState>();
+                (state.initial_hotkey.clone(), state.clipboard_hotkey.clone())
+            };
+            hotkey::install(handle.clone(), &hotkey_value, &clipboard_hotkey);
+            store::append_log("app", &format!("SpotlightForWindows {} started", env!("CARGO_PKG_VERSION")));
 
             let autostart = std::env::args().any(|arg| arg == "--autostart");
             if !autostart {
@@ -443,24 +475,45 @@ pub fn run() {
             window_action,
             store::load_store,
             store::save_store,
+            store::log_client_error,
             apps::index_apps,
             apps::launch_app,
             icons::get_app_icon,
+            icons::get_path_icon,
+            custom::run_custom_command,
+            diagnostics::get_diagnostics,
             files::start_file_index,
             files::get_file_index_status,
             files::search_files,
+            files::open_with_path,
+            files::trash_path,
+            files::read_file_preview,
             clipboard::get_clipboard_history,
+            clipboard::get_clip_entry_image,
             clipboard::copy_text,
             clipboard::paste_text,
+            clipboard::copy_clip_entry,
+            clipboard::paste_clip_entry,
+            clipboard::read_clipboard_text,
             clipboard::delete_clip_entry,
             clipboard::toggle_pin_clip_entry,
             clipboard::clear_clip_history,
             clipboard::set_clipboard_monitor,
+            processes::list_top_processes,
+            processes::kill_process,
+            reminders::add_reminder,
+            reminders::list_reminders,
+            reminders::cancel_reminder,
+            reminders::test_notification,
             system::system_action,
+            system::schedule_power,
+            system::cancel_power_timer,
+            system::open_settings_page,
             updates::check_for_updates,
             updates::download_update,
             updates::run_update_installer,
             hotkey::set_hotkey,
+            hotkey::set_clipboard_hotkey,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpotlightForWindows");

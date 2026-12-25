@@ -25,8 +25,17 @@ export interface Quicklink {
   updatedAt: number;
 }
 
+export interface CustomCommand {
+  id: string;
+  name: string;
+  keyword: string;
+  command: string;
+  updatedAt: number;
+}
+
 export interface Settings {
   hotkey: string;
+  clipboardHotkey: string;
   theme: ThemeMode;
   accent: AccentId;
   hideOnBlur: boolean;
@@ -34,8 +43,11 @@ export interface Settings {
   pasteOnAction: boolean;
   clipboardEnabled: boolean;
   fileIndexEnabled: boolean;
+  fileIndexRoots: string[];
   updateRepo: string;
   autoCheckUpdates: boolean;
+  onboardingDone: boolean;
+  lastSeenVersion: string;
 }
 
 export interface AppData {
@@ -43,6 +55,7 @@ export interface AppData {
   snippets: Snippet[];
   notes: Note[];
   quicklinks: Quicklink[];
+  customCommands: CustomCommand[];
   recents: string[];
   recentEmojis: string[];
   usage: Record<string, number>;
@@ -75,19 +88,72 @@ export interface FileIndexStatus {
   done: boolean;
   count: number;
   roots: string[];
+  fromCache?: boolean;
+}
+
+export interface FilePreview {
+  kind: "text" | "image" | "pdf" | "unsupported" | string;
+  name: string;
+  path: string;
+  size: number;
+  modified: number;
+  text?: string | null;
+  dataUrl?: string | null;
+  truncated?: boolean;
+  note?: string | null;
 }
 
 export interface WindowInfo {
   hwnd: number;
   title: string;
   process: string;
+  exePath?: string;
 }
+
+export type ClipKind = "text" | "image" | "files";
 
 export interface ClipEntry {
   id: string;
+  kind: ClipKind;
   text: string;
+  files: string[];
+  imageFile?: string;
+  width?: number;
+  height?: number;
   createdAt: number;
   pinned: boolean;
+}
+
+export interface ProcessInfo {
+  pid: number;
+  name: string;
+  exePath?: string;
+  memoryMb: number;
+}
+
+export interface Reminder {
+  id: string;
+  title: string;
+  body: string;
+  fireAt: number;
+  kind: "reminder" | "timer" | string;
+}
+
+export interface Diagnostics {
+  version: string;
+  dataDir: string;
+  cacheDir: string;
+  logPath: string;
+  externalHotkey: string;
+  appsCount: number;
+  fileIndexCount: number;
+  fileIndexRoots: string[];
+  fileIndexIndexing: boolean;
+  fileIndexFromCache: boolean;
+  clipboardCount: number;
+  reminderCount: number;
+  memoryMb: number;
+  logTail: string[];
 }
 
 export interface UpdateAsset {
@@ -112,14 +178,17 @@ export type ViewName =
   | "emoji"
   | "toolbox"
   | "notes"
-  | "windows";
+  | "windows"
+  | "help";
 
 export type SettingsSection =
   | "general"
   | "appearance"
+  | "commands"
   | "snippets"
   | "quicklinks"
   | "updates"
+  | "diagnostics"
   | "about";
 
 export type ToolId =

@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
+  Activity,
+  Bell,
   Check,
   CircleCheck,
   Code2,
   Coffee,
+  Copy,
   Download,
   ExternalLink,
+  FolderOpen,
   Info,
   Keyboard,
   Link2,
@@ -18,13 +22,18 @@ import {
   Save,
   Scissors,
   SlidersHorizontal,
+  SquareTerminal,
   Sun,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import type { Spotlight } from "../hooks/useSpotlight";
+import { invoke } from "../lib/bridge";
 import type {
   AccentId,
+  CustomCommand,
+  Diagnostics,
   Quicklink,
   SettingsSection,
   Snippet,
@@ -44,9 +53,11 @@ import {
 const NAV: Array<{ id: SettingsSection; label: string; icon: LucideIcon }> = [
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "commands", label: "Commands", icon: SquareTerminal },
   { id: "snippets", label: "Snippets", icon: Scissors },
   { id: "quicklinks", label: "Quicklinks", icon: Link2 },
   { id: "updates", label: "Updates", icon: RefreshCw },
+  { id: "diagnostics", label: "Diagnostics", icon: Activity },
   { id: "about", label: "About", icon: Info },
 ];
 
@@ -204,13 +215,174 @@ function HotkeySetting({ spot }: { spot: Spotlight }) {
   );
 }
 
+/* ------------------------- Clipboard hotkey ------------------------- */
+function ClipboardHotkeySetting({ spot }: { spot: Spotlight }) {
+  const current = spot.data.settings.clipboardHotkey;
+  const [recording, setRecording] = useState(false);
+  const [draft, setDraft] = useState(current);
+  const [manual, setManual] = useState(current);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDraft(current);
+    setManual(current);
+  }, [current]);
+
+  const apply = async (accelerator: string) => {
+    setError("");
+    if (accelerator.trim() && !normalizeHotkey(accelerator)) {
+      setError("Use a modifier (Ctrl, Alt or Shift) plus a key, like Alt+Shift+V.");
+      return;
+    }
+    if (/(^|\+)win\+/i.test(accelerator)) {
+      setError("Clipboard shortcuts cannot use the Windows key. Pick Alt+Shift+V or another combo.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const normalized = await spot.changeClipboardHotkey(accelerator);
+      setDraft(normalized);
+      setManual(normalized);
+      setRecording(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not set the clipboard shortcut.");
+      setRecording(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!recording) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setRecording(false);
+        setError("");
+        return;
+      }
+      if (["Control", "Alt", "Shift", "Meta", "OS"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const combo = keyboardEventToHotkey(event);
+      if (!combo) {
+        setError("Hold a modifier (Ctrl, Alt or Shift) and press another key.");
+        return;
+      }
+      if (/(^|\+)Win\+/i.test(combo)) {
+        setError("Clipboard shortcuts cannot use the Windows key.");
+        return;
+      }
+      void apply(combo);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  });
+
+  return (
+    <div className="settings-card">
+      <div className="settings-card-head">
+        <div>
+          <h2 className="settings-card-title">Clipboard history hotkey</h2>
+          <p className="settings-card-desc">
+            Open clipboard history directly from anywhere. Use a shortcut that does not include the
+            Windows key; leave empty to disable it.
+          </p>
+        </div>
+        <div className="hotkey-current">
+          {draft ? <HotkeyPills hotkey={draft} /> : <span className="hotkey-disabled">Disabled</span>}
+        </div>
+      </div>
+      <div className="hotkey-actions">
+        <button
+          type="button"
+          className={`btn btn-small ${recording ? "btn-recording" : "btn-primary"}`}
+          disabled={busy}
+          onClick={() => {
+            setRecording((r) => !r);
+            setError("");
+          }}
+        >
+          <Keyboard size={14} />
+          {recording ? "Listening… press keys" : "Record shortcut"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-small"
+          disabled={busy || !draft}
+          onClick={() => void apply("")}
+        >
+          Disable
+        </button>
+        {recording && (
+          <span className="recording-hint">
+            Press your shortcut now · <Kbd>Esc</Kbd> to cancel
+          </span>
+        )}
+      </div>
+      <div className="manual-hotkey-row">
+        <span className="field-label">Or type a shortcut</span>
+        <div className="manual-hotkey-input-row">
+          <input
+            className="tool-input"
+            value={manual}
+            onChange={(event) => setManual(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void apply(manual);
+              }
+            }}
+            placeholder="Alt+Shift+V"
+            spellCheck={false}
+            aria-label="Clipboard shortcut text"
+          />
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            disabled={busy}
+            onClick={() => void apply(manual)}
+          >
+            Apply
+          </button>
+        </div>
+      </div>
+      {error && (
+        <div className="inline-error">
+          <TriangleAlert size={14} />
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------------------------- General ------------------------------ */
 function GeneralSection({ spot }: { spot: Spotlight }) {
   const settings = spot.data.settings;
   const status = spot.fileStatus;
+  const [rootInput, setRootInput] = useState("");
+  const customRoots = settings.fileIndexRoots;
+  const addRoot = () => {
+    const value = rootInput.trim().replace(/[\\/]+$/, "");
+    if (!value) return;
+    if (!/^[A-Za-z]:[\\/]/.test(value) && !value.startsWith("\\\\")) {
+      spot.notify("Enter a full folder path, like D:\\Projects or C:\\Users\\you\\Notes");
+      return;
+    }
+    if (customRoots.some((r) => r.toLowerCase() === value.toLowerCase())) {
+      setRootInput("");
+      return;
+    }
+    setRootInput("");
+    void spot.applyFileIndexRoots([...customRoots, value]);
+  };
   return (
     <div className="settings-section">
       <HotkeySetting spot={spot} />
+      <ClipboardHotkeySetting spot={spot} />
 
       <div className="settings-card">
         <h2 className="settings-card-title">Behavior</h2>
@@ -249,8 +421,8 @@ function GeneralSection({ spot }: { spot: Spotlight }) {
       <div className="settings-card">
         <h2 className="settings-card-title">Clipboard history</h2>
         <SettingRow
-          title="Track copied text"
-          description="Keeps a local history of text you copy. Nothing is uploaded."
+          title="Track copied items"
+          description="Keeps a local history of text, images and file lists. Entries marked private by password managers are skipped. Nothing is uploaded."
         >
           <Toggle
             checked={settings.clipboardEnabled}
@@ -277,8 +449,8 @@ function GeneralSection({ spot }: { spot: Spotlight }) {
           <div>
             <h2 className="settings-card-title">File search indexing</h2>
             <p className="settings-card-desc">
-              Indexes file and folder names from your Desktop, Documents, Downloads, Pictures,
-              Music and Videos so results appear instantly.
+              Indexes file and folder names from the default folders or your own list. The index is
+              cached on disk, so reopening the launcher is instant.
             </p>
           </div>
           <Toggle
@@ -293,13 +465,29 @@ function GeneralSection({ spot }: { spot: Spotlight }) {
               {status.indexing
                 ? `Indexing… ${formatNumber(status.count, 0)} items so far`
                 : status.count > 0
-                  ? `${formatNumber(status.count, 0)} items indexed`
+                  ? `${formatNumber(status.count, 0)} items indexed${status.fromCache ? " · loaded from cache" : ""}`
                   : "Not indexed yet"}
             </span>
             <div className="index-roots">
-              {status.roots.map((root) => (
-                <span className="index-root-chip" key={root}>
+              {(customRoots.length > 0 ? customRoots : status.roots).map((root) => (
+                <span
+                  className={`index-root-chip${customRoots.length > 0 ? " index-root-chip--custom" : ""}`}
+                  key={root}
+                >
                   {root}
+                  {customRoots.length > 0 && (
+                    <button
+                      type="button"
+                      className="index-root-remove"
+                      aria-label={`Remove ${root}`}
+                      title="Remove folder"
+                      onClick={() =>
+                        void spot.applyFileIndexRoots(customRoots.filter((r) => r !== root))
+                      }
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
                 </span>
               ))}
             </div>
@@ -313,6 +501,54 @@ function GeneralSection({ spot }: { spot: Spotlight }) {
             <RefreshCw size={14} className={status.indexing ? "spin" : ""} />
             {status.indexing ? "Indexing…" : "Reindex now"}
           </button>
+        </div>
+        <div className="index-custom-roots">
+          <label className="field-label" htmlFor="index-root-input">
+            Custom folders <span className="field-optional">optional</span>
+          </label>
+          <div className="manual-hotkey-input-row">
+            <input
+              id="index-root-input"
+              className="tool-input"
+              value={rootInput}
+              onChange={(event) => setRootInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  addRoot();
+                }
+              }}
+              placeholder="D:\Projects or C:\Users\you\Notes"
+              spellCheck={false}
+            />
+            <button
+              type="button"
+              className="btn btn-ghost btn-small"
+              disabled={!rootInput.trim()}
+              onClick={addRoot}
+            >
+              <Plus size={14} />
+              Add
+            </button>
+          </div>
+          <p className="setting-note">
+            {customRoots.length > 0
+              ? `Searching ${customRoots.length} custom folder${customRoots.length === 1 ? "" : "s"}. `
+              : "Using the default folders shown above. "}
+            Add full folder paths to index additional locations.
+            {customRoots.length > 0 && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => void spot.applyFileIndexRoots([])}
+                >
+                  Reset to default folders
+                </button>
+              </>
+            )}
+          </p>
         </div>
       </div>
     </div>
@@ -928,6 +1164,398 @@ function UpdatesSection({ spot }: { spot: Spotlight }) {
   );
 }
 
+/* ----------------------------- Commands ---------------------------- */
+function CommandsSection({ spot }: { spot: Spotlight }) {
+  const commands = spot.data.customCommands;
+  const [draft, setDraft] = useState<CustomCommand | null>(null);
+  const [isNew, setIsNew] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (draft && !isNew && !commands.some((c) => c.id === draft.id)) {
+      setDraft(null);
+    }
+  }, [draft, isNew, commands]);
+
+  const startNew = () => {
+    setDraft({
+      id: uid("cmd"),
+      name: "",
+      keyword: "",
+      command: "",
+      updatedAt: Date.now(),
+    });
+    setIsNew(true);
+    setError("");
+  };
+
+  const save = () => {
+    if (!draft) return;
+    if (!draft.name.trim()) {
+      setError("Give this command a name.");
+      return;
+    }
+    if (!draft.command.trim()) {
+      setError("Add the command or script path to run.");
+      return;
+    }
+    const cleaned = {
+      ...draft,
+      name: draft.name.trim(),
+      keyword: draft.keyword.trim(),
+      command: draft.command.trim(),
+    };
+    spot.saveCustomCommand(cleaned);
+    setDraft(cleaned);
+    setIsNew(false);
+    setError("");
+  };
+
+  return (
+    <div className="settings-section settings-section--manager">
+      <div className="manager-layout">
+        <aside className="manager-list">
+          <div className="manager-list-head">
+            <span className="field-label">Your commands</span>
+            <button type="button" className="btn btn-primary btn-small" onClick={startNew}>
+              <Plus size={14} />
+              New
+            </button>
+          </div>
+          <div className="manager-list-items">
+            {commands.length === 0 ? (
+              <div className="manager-list-empty">No custom commands yet.</div>
+            ) : (
+              commands.map((cmd) => (
+                <button
+                  key={cmd.id}
+                  type="button"
+                  className={`manager-list-item${
+                    draft && !isNew && draft.id === cmd.id ? " manager-list-item--active" : ""
+                  }`}
+                  onClick={() => {
+                    setDraft({ ...cmd });
+                    setIsNew(false);
+                    setError("");
+                  }}
+                >
+                  <span className="manager-item-name">{cmd.name}</span>
+                  <span className="manager-item-sub">
+                    {cmd.keyword ? `Keyword: ${cmd.keyword}` : "No keyword"} · {cmd.command.slice(0, 32)}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </aside>
+        <div className="manager-editor">
+          {draft ? (
+            <>
+              <div className="manager-editor-head">
+                <h2 className="settings-card-title">{isNew ? "New command" : draft.name || "Edit command"}</h2>
+                <div className="manager-editor-actions">
+                  <button type="button" className="btn btn-primary btn-small" onClick={save}>
+                    <Save size={14} />
+                    Save command
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-small btn-ghost-danger"
+                    onClick={() => {
+                      if (isNew) {
+                        setDraft(null);
+                        setIsNew(false);
+                      } else {
+                        spot.deleteCustomCommand(draft.id);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    {isNew ? "Discard" : "Delete"}
+                  </button>
+                </div>
+              </div>
+              <label className="field-label" htmlFor="command-name">
+                Name
+              </label>
+              <input
+                id="command-name"
+                className="tool-input"
+                value={draft.name}
+                onChange={(event) => setDraft({ ...draft, name: event.target.value })}
+                placeholder="e.g. Deploy site"
+                spellCheck={false}
+              />
+              <label className="field-label" htmlFor="command-keyword">
+                Keyword <span className="field-optional">optional</span>
+              </label>
+              <input
+                id="command-keyword"
+                className="tool-input"
+                value={draft.keyword}
+                onChange={(event) => setDraft({ ...draft, keyword: event.target.value })}
+                placeholder="e.g. deploy"
+                spellCheck={false}
+              />
+              <label className="field-label" htmlFor="command-line">
+                Command
+              </label>
+              <textarea
+                id="command-line"
+                className="tool-textarea tool-textarea--short"
+                value={draft.command}
+                onChange={(event) => setDraft({ ...draft, command: event.target.value })}
+                placeholder="notepad, C:\scripts\backup.bat, C:\scripts\deploy.ps1 or ps: Get-Date"
+                spellCheck={false}
+              />
+              {error && (
+                <div className="inline-error">
+                  <TriangleAlert size={14} />
+                  {error}
+                </div>
+              )}
+              <p className="setting-note">
+                Commands run through <code>cmd.exe</code>. Paths ending in <code>.ps1</code> and
+                lines starting with <code>ps:</code> run through PowerShell. They appear in the
+                launcher immediately and can be triggered by name or keyword.
+              </p>
+            </>
+          ) : (
+            <div className="manager-empty">
+              <div className="manager-empty-icon">
+                <SquareTerminal size={28} />
+              </div>
+              <div className="manager-empty-title">Your own commands, one keystroke away</div>
+              <div className="manager-empty-sub">
+                Launch scripts, batch files, PowerShell snippets or favourite command lines right
+                from the launcher.
+              </div>
+              <button type="button" className="btn btn-primary" onClick={startNew}>
+                <Plus size={15} />
+                Create your first command
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------- Diagnostics -------------------------- */
+function DiagnosticsSection({ spot }: { spot: Spotlight }) {
+  const [diag, setDiag] = useState<Diagnostics | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      setDiag(await invoke<Diagnostics>("get_diagnostics"));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load diagnostics.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const openDataFolder = async () => {
+    if (!diag) return;
+    try {
+      await invoke("open_path", { path: diag.dataDir });
+    } catch (err) {
+      spot.notify(err instanceof Error ? err.message : "Could not open the data folder.");
+    }
+  };
+
+  return (
+    <div className="settings-section">
+      <div className="settings-card">
+        <div className="settings-card-head">
+          <div>
+            <h2 className="settings-card-title">Health snapshot</h2>
+            <p className="settings-card-desc">
+              Live information about indexes, hotkeys, memory use and recent errors. Nothing here
+              leaves your PC unless you copy it.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            disabled={loading}
+            onClick={() => void load()}
+          >
+            <RefreshCw size={14} className={loading ? "spin" : ""} />
+            Refresh
+          </button>
+        </div>
+        {error && (
+          <div className="inline-error">
+            <TriangleAlert size={14} />
+            {error}
+          </div>
+        )}
+        {diag && (
+          <div className="diag-grid">
+            <div className="diag-stat">
+              <span className="diag-label">Version</span>
+              <span className="diag-value">v{diag.version}</span>
+            </div>
+            <div className="diag-stat">
+              <span className="diag-label">Memory (app process)</span>
+              <span className="diag-value">{diag.memoryMb.toFixed(1)} MB</span>
+            </div>
+            <div className="diag-stat">
+              <span className="diag-label">Apps indexed</span>
+              <span className="diag-value">{formatNumber(diag.appsCount, 0)}</span>
+            </div>
+            <div className="diag-stat">
+              <span className="diag-label">Files indexed</span>
+              <span className="diag-value">{formatNumber(diag.fileIndexCount, 0)}</span>
+            </div>
+            <div className="diag-stat">
+              <span className="diag-label">Clipboard items</span>
+              <span className="diag-value">{diag.clipboardCount}</span>
+            </div>
+            <div className="diag-stat">
+              <span className="diag-label">Pending reminders</span>
+              <span className="diag-value">{diag.reminderCount}</span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {diag && (
+        <>
+          <div className="settings-card">
+            <h2 className="settings-card-title">Hotkeys & index</h2>
+            <div className="diag-rows">
+              <div className="diag-row">
+                <span className="diag-label">Launcher hotkey</span>
+                <span className="diag-value diag-value--row">
+                  <HotkeyPills hotkey={spot.data.settings.hotkey} small />
+                  {diag.externalHotkey && (
+                    <span className="diag-badge">External helper: {diag.externalHotkey}</span>
+                  )}
+                </span>
+              </div>
+              <div className="diag-row">
+                <span className="diag-label">Clipboard hotkey</span>
+                <span className="diag-value diag-value--row">
+                  {spot.data.settings.clipboardHotkey ? (
+                    <HotkeyPills hotkey={spot.data.settings.clipboardHotkey} small />
+                  ) : (
+                    <span className="diag-badge">Disabled</span>
+                  )}
+                </span>
+              </div>
+              <div className="diag-row">
+                <span className="diag-label">File index</span>
+                <span className="diag-value diag-value--row">
+                  {diag.fileIndexIndexing
+                    ? "Indexing…"
+                    : diag.fileIndexCount > 0
+                      ? `${formatNumber(diag.fileIndexCount, 0)} items${diag.fileIndexFromCache ? " · loaded from disk cache" : ""}`
+                      : "Not indexed yet"}
+                </span>
+              </div>
+              <div className="diag-row">
+                <span className="diag-label">Indexed folders</span>
+                <span className="diag-value diag-value--row">
+                  <span className="index-roots">
+                    {diag.fileIndexRoots.length > 0
+                      ? diag.fileIndexRoots.map((root) => (
+                          <span className="index-root-chip" key={root}>
+                            {root}
+                          </span>
+                        ))
+                      : "—"}
+                  </span>
+                </span>
+              </div>
+            </div>
+            <div className="settings-inline-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                disabled={spot.fileStatus.indexing}
+                onClick={() => {
+                  void spot.reindexFiles();
+                  window.setTimeout(() => void load(), 600);
+                }}
+              >
+                <RefreshCw size={14} className={spot.fileStatus.indexing ? "spin" : ""} />
+                Rebuild file index
+              </button>
+              <button type="button" className="btn btn-ghost btn-small" onClick={() => void openDataFolder()}>
+                <FolderOpen size={14} />
+                Open data folder
+              </button>
+            </div>
+          </div>
+
+          <div className="settings-card">
+            <h2 className="settings-card-title">Notifications</h2>
+            <p className="settings-card-desc">
+              Reminders and timers appear as native Windows notifications. Send one now to make
+              sure notifications are allowed for SpotlightForWindows.
+            </p>
+            <div className="settings-inline-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-small"
+                onClick={() => void spot.testNotification()}
+              >
+                <Bell size={14} />
+                Send test notification
+              </button>
+            </div>
+          </div>
+
+          <div className="settings-card">
+            <div className="settings-card-head">
+              <div>
+                <h2 className="settings-card-title">Recent logs</h2>
+                <p className="settings-card-desc">
+                  Local log file: <code>{diag.logPath}</code>
+                </p>
+              </div>
+              <div className="settings-inline-actions">
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-small"
+                  onClick={() => void spot.copyPlain(JSON.stringify(diag, null, 2))}
+                >
+                  <Copy size={14} />
+                  Copy diagnostics
+                </button>
+              </div>
+            </div>
+            <pre className="diag-log">
+              {diag.logTail.length > 0 ? diag.logTail.join("\n") : "No log entries yet."}
+            </pre>
+            <div className="diag-paths">
+              <div className="diag-row">
+                <span className="diag-label">Data folder</span>
+                <code className="diag-path">{diag.dataDir}</code>
+              </div>
+              <div className="diag-row">
+                <span className="diag-label">Cache folder</span>
+                <code className="diag-path">{diag.cacheDir}</code>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 /* ------------------------------ About ------------------------------ */
 function AboutSection({ spot }: { spot: Spotlight }) {
   const repoUrl = "https://github.com/issacjohn/spotlightforwindows";
@@ -990,6 +1618,32 @@ function AboutSection({ spot }: { spot: Spotlight }) {
           <code>{spot.appInfo.dataDir || "%APPDATA%\\SpotlightForWindows"}</code>. There is no
           account and no analytics. The only network requests are update checks against GitHub and
           optional currency-rate lookups when you convert currencies.
+        </p>
+      </div>
+
+      <div className="settings-card">
+        <h2 className="settings-card-title">Backup & restore</h2>
+        <p className="settings-card-desc">
+          Copy your settings, snippets, quicklinks, notes and custom commands as JSON to the
+          clipboard, or restore from a SpotlightForWindows backup currently on the clipboard.
+        </p>
+        <div className="settings-inline-actions">
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            onClick={() => void spot.exportBackup()}
+          >
+            <Copy size={14} />
+            Copy backup
+          </button>
+          <button type="button" className="btn btn-ghost btn-small" onClick={spot.importBackup}>
+            <Download size={14} />
+            Import from clipboard
+          </button>
+        </div>
+        <p className="setting-note">
+          Backups include settings, snippets, quicklinks, notes and custom commands — clipboard
+          history is not included. Importing replaces current data after confirmation.
         </p>
       </div>
 
@@ -1082,9 +1736,11 @@ export default function SettingsView({ spot }: { spot: Spotlight }) {
         <div className="settings-content">
           {section === "general" && <GeneralSection spot={spot} />}
           {section === "appearance" && <AppearanceSection spot={spot} />}
+          {section === "commands" && <CommandsSection spot={spot} />}
           {section === "snippets" && <SnippetsSection spot={spot} />}
           {section === "quicklinks" && <QuicklinksSection spot={spot} />}
           {section === "updates" && <UpdatesSection spot={spot} />}
+          {section === "diagnostics" && <DiagnosticsSection spot={spot} />}
           {section === "about" && <AboutSection spot={spot} />}
         </div>
       </div>

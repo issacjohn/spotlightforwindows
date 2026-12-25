@@ -43,12 +43,37 @@ try {
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForSelector(".search-input");
-  await page.waitForTimeout(600);
+  await page.waitForSelector(".modal-card--welcome");
+  await page.waitForTimeout(250);
+  await shot("welcome");
+  await page.locator(".modal-card--welcome .btn", { hasText: "Start using it" }).click();
+  await page.waitForTimeout(300);
   await shot("home");
 
   await page.fill(".search-input", "code");
   await page.waitForTimeout(300);
   await shot("search");
+
+  await page.fill(".search-input", "readme");
+  await page.waitForTimeout(350);
+  await page.keyboard.press("F3");
+  await page.waitForSelector(".modal-card--preview");
+  await page.waitForTimeout(250);
+  await shot("file-preview");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(200);
+
+  await page.fill(".search-input", "?");
+  await page.waitForTimeout(250);
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".help-view");
+  await page.setViewportSize({ width: 920, height: 660 });
+  await page.waitForTimeout(300);
+  await shot("help");
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".search-input");
+  await page.setViewportSize({ width: 860, height: 600 });
+  await page.waitForTimeout(250);
 
   await page.fill(".search-input", "10 km to mi");
   await page.waitForTimeout(250);

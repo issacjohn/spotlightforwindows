@@ -20,37 +20,50 @@ SpotlightForWindows brings a modern keyboard-first launcher to Windows 10 and 11
 | Area | What you get |
 |---|---|
 | **App launcher** | Every Start Menu app (Win32 and UWP) with its real Windows icon, recents and usage-aware ranking. |
-| **File search** | Fast local index of Desktop, Documents, Downloads, Pictures, Music and Videos. Open files/folders, reveal in Explorer, or copy the path. |
-| **Calculator & conversions** | Full expression calculator (`2^3^2`, `sqrt(16)`, percentages), length/mass/temperature/data/speed/time/area/volume/energy/pressure/power/angle/frequency units, and live currency conversion with a 12-hour local cache. |
-| **Inline smarts** | Typing `#FFB62E` shows a live color breakdown; 10-digit Unix timestamps convert instantly. |
-| **Clipboard history** | Automatic local text clipboard history with search, pin, delete, clear unpinned, paste or copy-only. |
-| **Snippets** | Reusable text blocks with optional keywords and `{date}`, `{time}`, `{datetime}`, `{clipboard}` placeholders. |
-| **Quicklinks** | Custom search shortcuts with keywords and `{query}` templates (Google, YouTube, GitHub, Wikipedia, Maps and Translate are included by default). |
-| **Window management** | Snap left/right/top/bottom, four quarters, maximize, minimize, center and restore the previous window. Includes a searchable open-window switcher. |
-| **System actions** | Lock, sleep, restart, shut down, sign out, empty Recycle Bin, toggle dark mode, Task Manager, Terminal, Windows Settings, Control Panel, Startup folder, Show Desktop, Flush DNS and screenshot overlay. |
-| **Developer Toolbox** | UUID v4 generator, Base64 encode/decode, SHA-1/SHA-256/SHA-384/SHA-512 hashes, JSON format/minify, timestamp converter, color converter, password generator, JWT decoder, case converter and text statistics. |
+| **File search** | Fast cached index of Desktop, Documents, Downloads, Pictures, Music and Videos — or your own folders. Real file/folder icons, quick preview with `F3`, Open with, Copy path and Move to Recycle Bin. |
+| **Search scopes & filters** | `app:`, `cmd:`, `file:`, `clip:`, `snip:`, `note:`, `link:` and `ps` process search, plus `ext:pdf`, `in:downloads`, `type:image` and `modified:7d` file filters. |
+| **Calculator & conversions** | Full expression calculator (`2^3^2`, `sqrt(16)`, percentages), unit conversions and live currency conversion with a 12-hour local cache. |
+| **Inline smarts** | Typing `#FFB62E` shows a live color breakdown; 10-digit Unix timestamps convert instantly. Natural phrases create timers, reminders and scheduled power actions. |
+| **Clipboard history** | Local history of text, images and file lists with preview, search, pin, delete, clear unpinned, paste or copy-only. Sensitive entries marked by password managers are skipped. Quick-paste hotkey: `Alt + Shift + V`. |
+| **Reminders & timers** | `timer 5m`, `remind me in 20 minutes to stretch`, and scheduled power actions (`shutdown in 30 minutes`, restart, sleep, sign-out, lock, plus `cancel shutdown`). Native Windows notifications. |
+| **Windows Settings search** | Type “wifi”, “display”, “bluetooth”, “default apps” and more to jump straight to the right Windows Settings page. |
+| **Snippets & Quicklinks** | Reusable snippets with keywords and placeholders, plus custom web shortcuts with `{query}` templates. |
+| **Custom commands** | Run your own scripts, `.bat` files, PowerShell snippets or command lines from the launcher by name or keyword. |
+| **Window management** | Snap left/right/top/bottom, four quarters, maximize, minimize, center and restore the previous window. Includes a searchable open-window switcher with real app icons. |
+| **System & media** | Lock, sleep, restart, shut down, sign out, empty Recycle Bin, toggle dark mode, Task Manager, Terminal, Windows Settings, Flush DNS, screenshot overlay, plus play/pause, next/previous/stop and volume controls. |
+| **Processes** | `ps chrome` shows matching running processes with memory use; end a process after confirmation. |
+| **Developer Toolbox** | UUID v4 generator, Base64 encode/decode, SHA digests, JSON formatter, timestamp and color converters, password generator, JWT decoder, case converter and text statistics. |
 | **Emoji picker** | 300 curated emojis with category chips, precise name/keyword search, recents and `:query` inline lookup. |
 | **Notes** | Local auto-saving notes that are searchable straight from the launcher. |
-| **Free updates** | Built-in GitHub Releases update check (daily in the background or manual), release notes and one-click download + installer launch. |
-| **Personalization** | Dark, light or system theme; five accent colors; configurable global hotkey; start with Windows; hide-on-blur; paste or copy-only behavior. |
+| **Free updates & diagnostics** | Built-in GitHub Releases check, one-click download + installer handoff, diagnostics panel, local error log, and clipboard backup/restore of settings and saved items. |
+| **Personalization & performance** | Dark, light or system theme; five accent colors; configurable launcher and clipboard hotkeys; start with Windows; hide-on-blur; opens on the monitor under your mouse. Disk-cached app and file indexes plus event-driven clipboard monitoring for fast startup and lower memory use. |
+
 
 ### Screenshots
 
-| Search | Calculator & conversions |
+| What's new in v0.2.0 | File preview |
 |---|---|
-| ![Search](docs/screenshots/search.png) | ![Calculator](docs/screenshots/calculator.png) |
+| ![Welcome](docs/screenshots/welcome.png) | ![File preview](docs/screenshots/file-preview.png) |
 
-| Clipboard history | Developer Toolbox |
+| Help & shortcuts | Search |
 |---|---|
-| ![Clipboard](docs/screenshots/clipboard.png) | ![Toolbox](docs/screenshots/toolbox.png) |
+| ![Help](docs/screenshots/help.png) | ![Search](docs/screenshots/search.png) |
 
-| Emoji picker | Notes |
+| Calculator & conversions | Clipboard history |
 |---|---|
-| ![Emoji picker](docs/screenshots/emoji.png) | ![Notes](docs/screenshots/notes.png) |
+| ![Calculator](docs/screenshots/calculator.png) | ![Clipboard](docs/screenshots/clipboard.png) |
 
-| Settings | Light theme |
+| Developer Toolbox | Emoji picker |
 |---|---|
-| ![Settings](docs/screenshots/settings.png) | ![Light theme](docs/screenshots/settings-light.png) |
+| ![Toolbox](docs/screenshots/toolbox.png) | ![Emoji picker](docs/screenshots/emoji.png) |
+
+| Notes | Settings |
+|---|---|
+| ![Notes](docs/screenshots/notes.png) | ![Settings](docs/screenshots/settings.png) |
+
+| Light theme | |
+|---|---|
+| ![Light theme](docs/screenshots/settings-light.png) | |
 
 ## Download & install
 
@@ -62,7 +75,7 @@ The installer is currently unsigned, so Windows SmartScreen may show a warning t
 
 ### Default hotkey
 
-`Win + Space` opens and hides the launcher. Windows normally uses this shortcut for switching keyboard layouts; SpotlightForWindows captures it while running. If you need layout switching, change the hotkey in **Settings → General** — either record a new combination or type one such as `Alt+Space` and apply it.
+`Win + Space` opens and hides the launcher. Windows normally uses this shortcut for switching keyboard layouts; SpotlightForWindows captures it while running. If you need layout switching, change the hotkey in **Settings → General** — either record a new combination or type one such as `Alt+Space` and apply it. The clipboard history hotkey defaults to `Alt + Shift + V` and can be changed or disabled in the same place.
 
 ## Keyboard model
 
@@ -73,13 +86,16 @@ The installer is currently unsigned, so Windows SmartScreen may show a warning t
 | `Enter` | Run the selected result |
 | `Ctrl + Enter` | Run the secondary action (e.g. copy only, reveal in Explorer) |
 | `Ctrl + K` | Open the actions panel for the selected result |
+| `F3` | Preview the selected file (text, images, PDF) |
+| `Alt + Shift + V` | Open clipboard history directly |
+| `?` or `help` | Open the Help & Shortcuts guide |
 | `:` prefix | Inline emoji search, e.g. `:rocket` |
 | `=` prefix | Force calculator mode for a plain number, e.g. `=42` |
 | `Esc` | Clear the search or go back / close the launcher |
 
 ## Privacy & data
 
-Everything is stored locally in `%APPDATA%\SpotlightForWindows` (settings, snippets, quicklinks, notes and clipboard history). There is no account, no analytics and no telemetry.
+Everything is stored locally in `%APPDATA%\SpotlightForWindows` (settings, snippets, quicklinks, notes, reminders, clipboard history and clipboard images) and the app/file index caches live in `%LOCALAPPDATA%\SpotlightForWindows\cache`. Clipboard entries that password managers mark as private are skipped. There is no account, no analytics and no telemetry.
 
 The only network requests the app makes are:
 
@@ -131,12 +147,14 @@ docs/                Design system and README screenshots
 3. Commit and push, then create a GitHub Release tagged `v<version>` and attach the installer plus a SHA-256 checksum.
 4. Installed apps discover the release through **Check for Updates** (or the daily background check), download the installer, close themselves, and open the setup window.
 
-## Known limitations (V1)
+## Known limitations (v0.2.0)
 
 - No AI assistant in this build — intentionally skipped for now.
-- No plugin marketplace or third-party extension SDK yet.
-- Clipboard history stores text only (not images or files).
-- File indexing covers the standard user folders and caps at ~90,000 entries.
+- No plugin marketplace or public extension SDK yet; custom commands cover scripts and `.exe`/`.bat`/`.ps1` workflows.
+- Inline file previews cover text, images and PDFs; Office documents open in their default app.
+- File indexing covers the default user folders or your custom folder list and caps at ~90,000 entries. Index changes refresh on a cache TTL, after manual reindex, or when folders change.
+- Global text expansion (typing a snippet keyword anywhere) and browser history/bookmark search are not included yet.
+- Reminders and timers rely on Windows notifications; enable notifications for SpotlightForWindows in Windows Settings.
 - Currency conversion requires an internet connection the first time (then cached).
 - Code signing is not configured yet, so the installer is unsigned.
 

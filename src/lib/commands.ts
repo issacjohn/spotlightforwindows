@@ -3,8 +3,10 @@ import {
   Activity,
   AlignCenter,
   AppWindow,
+  BellOff,
   Binary,
   Braces,
+  CircleHelp,
   Clock,
   ClipboardList,
   Eraser,
@@ -29,6 +31,8 @@ import {
   PanelLeft,
   PanelRight,
   PanelTop,
+  Pause,
+  Play,
   Power,
   RefreshCw,
   RotateCcw,
@@ -36,6 +40,8 @@ import {
   Settings,
   Settings2,
   ShieldCheck,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Smile,
   Square,
@@ -44,6 +50,9 @@ import {
   SunMoon,
   Trash2,
   Type,
+  Volume1,
+  Volume2,
+  VolumeX,
   Wrench,
 } from "lucide-react";
 import type { SettingsSection, ToolId, ViewName } from "./types";
@@ -55,6 +64,7 @@ export interface CommandContext {
   newNote: () => void;
   reindexFiles: () => void;
   checkUpdates: () => void;
+  cancelPower: () => void;
   system: (action: string) => void;
   windowAction: (action: string) => void;
 }
@@ -81,6 +91,33 @@ export const COMMAND_SECTION: Record<CommandSpec["group"], string> = {
 export function buildCommands(ctx: CommandContext): CommandSpec[] {
   const commands: CommandSpec[] = [
     // General commands
+    {
+      id: "cmd-help",
+      title: "Help & Shortcuts",
+      subtitle: "Search prefixes, file filters, keyboard shortcuts and tips",
+      keywords: "help shortcuts guide syntax tips manual welcome ? keys",
+      icon: CircleHelp,
+      group: "general",
+      run: () => ctx.openView("help"),
+    },
+    {
+      id: "cmd-manage-commands",
+      title: "Manage Custom Commands",
+      subtitle: "Run your own scripts and commands from the launcher",
+      keywords: "custom commands scripts terminal run manage automation",
+      icon: SquareTerminal,
+      group: "general",
+      run: () => ctx.openSettings("commands"),
+    },
+    {
+      id: "cmd-diagnostics",
+      title: "Diagnostics",
+      subtitle: "Index status, hotkeys, memory usage and recent logs",
+      keywords: "diagnostics health status logs debug troubleshoot memory",
+      icon: Activity,
+      group: "general",
+      run: () => ctx.openSettings("diagnostics"),
+    },
     {
       id: "cmd-clipboard",
       title: "Clipboard History",
@@ -389,6 +426,78 @@ export function buildCommands(ctx: CommandContext): CommandSpec[] {
     },
 
     // System actions
+    {
+      id: "sys-play-pause",
+      title: "Play / Pause Media",
+      subtitle: "Toggle playback in the active media player",
+      keywords: "media play pause music video spotify player",
+      icon: Play,
+      group: "system",
+      run: () => ctx.system("media-play-pause"),
+    },
+    {
+      id: "sys-next-track",
+      title: "Next Track",
+      subtitle: "Skip to the next media track",
+      keywords: "media next track skip music song",
+      icon: SkipForward,
+      group: "system",
+      run: () => ctx.system("media-next"),
+    },
+    {
+      id: "sys-prev-track",
+      title: "Previous Track",
+      subtitle: "Go back to the previous media track",
+      keywords: "media previous track back music song",
+      icon: SkipBack,
+      group: "system",
+      run: () => ctx.system("media-prev"),
+    },
+    {
+      id: "sys-media-stop",
+      title: "Stop Media",
+      subtitle: "Stop the active media player",
+      keywords: "media stop music video",
+      icon: Pause,
+      group: "system",
+      run: () => ctx.system("media-stop"),
+    },
+    {
+      id: "sys-volume-mute",
+      title: "Mute / Unmute",
+      subtitle: "Toggle system audio mute",
+      keywords: "mute unmute volume sound audio quiet",
+      icon: VolumeX,
+      group: "system",
+      run: () => ctx.system("volume-mute"),
+    },
+    {
+      id: "sys-volume-up",
+      title: "Volume Up",
+      subtitle: "Raise the system volume",
+      keywords: "volume up louder sound audio",
+      icon: Volume2,
+      group: "system",
+      run: () => ctx.system("volume-up"),
+    },
+    {
+      id: "sys-volume-down",
+      title: "Volume Down",
+      subtitle: "Lower the system volume",
+      keywords: "volume down quieter sound audio",
+      icon: Volume1,
+      group: "system",
+      run: () => ctx.system("volume-down"),
+    },
+    {
+      id: "sys-cancel-power",
+      title: "Cancel Scheduled Shutdown",
+      subtitle: "Abort a pending shutdown, restart, sleep or sign-out timer",
+      keywords: "cancel abort scheduled shutdown restart sleep timer power",
+      icon: BellOff,
+      group: "system",
+      run: () => ctx.cancelPower(),
+    },
     {
       id: "sys-lock",
       title: "Lock PC",

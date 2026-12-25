@@ -15,9 +15,13 @@ import {
   formatNumber,
 } from "../lib/fuzzy";
 import { parseColor } from "../lib/tools";
+import { usePathIcon } from "../lib/icons";
 import { AppGlyph, Glyph, HotkeyPills, Kbd, Logo, SectionTitle } from "./ui";
 
 function ItemGlyph({ item }: { item: LauncherItem }) {
+  const pathIcon = usePathIcon(
+    item.kind === "file" && item.file && !item.file.isDir ? item.file.path : undefined,
+  );
   if (item.kind === "app" && item.app) {
     return (
       <AppGlyph
@@ -26,6 +30,13 @@ function ItemGlyph({ item }: { item: LauncherItem }) {
         appId={item.app.appId}
         size={34}
       />
+    );
+  }
+  if (item.kind === "file" && item.file && pathIcon) {
+    return (
+      <span className="app-glyph app-glyph--image" style={{ width: 34, height: 34 }} aria-hidden="true">
+        <img src={pathIcon} width={34} height={34} alt="" draggable={false} />
+      </span>
     );
   }
   if (item.kind === "emoji" && item.emoji) {
@@ -156,7 +167,7 @@ function PreviewCard({ spot }: { spot: Spotlight }) {
           )}
           <DetailRow label="Location" value={file.path} mono />
         </div>
-        <p className="preview-note">Enter opens the item. Ctrl+Enter reveals it in Explorer.</p>
+        <p className="preview-note">Enter opens the item. Ctrl+Enter reveals it in Explorer. Press F3 for a quick preview.</p>
       </div>
     );
   }
@@ -398,6 +409,14 @@ export default function LauncherView({ spot }: { spot: Spotlight }) {
           event.preventDefault();
           event.stopPropagation();
           spot.closeActionPanel();
+        }
+        return;
+      }
+
+      if (event.key === "F3") {
+        if (selectedItem?.kind === "file" && selectedItem.file) {
+          event.preventDefault();
+          void spot.openPreview(selectedItem.file);
         }
         return;
       }

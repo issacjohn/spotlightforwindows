@@ -25,7 +25,9 @@ const MOD_ALT: u8 = 2;
 const MOD_SHIFT: u8 = 4;
 const MOD_WIN: u8 = 8;
 const HOTKEY_ID: i32 = 0x5346;
+const CLIP_HOTKEY_ID: i32 = 0x5347;
 const WM_REGISTER_HOTKEY: u32 = WM_APP + 1;
+const WM_REGISTER_CLIP_HOTKEY: u32 = WM_APP + 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HotkeyCombo {
@@ -220,6 +222,7 @@ static REGISTER_THREAD_ID: OnceLock<u32> = OnceLock::new();
 static HOOK_INSTALLED: AtomicBool = AtomicBool::new(false);
 
 struct PendingRegister {
+    slot: u8,
     combo: Option<HotkeyCombo>,
     resp: mpsc::Sender<Result<(), String>>,
 }
@@ -336,18 +339,19 @@ fn spawn_register_thread() {
             if ret <= 0 {
                 break;
             }
-            if msg.message == WM_REGISTER_HOTKEY {
+            if msg.message == WM_REGISTER_HOTKEY || msg.message == WM_REGISTER_CLIP_HOTKEY {
                 let pending = PENDING_REGISTER.lock().ok().and_then(|mut g| g.take());
                 if let Some(pending) = pending {
+                    let id = if pending.slot == 1 { CLIP_HOTKEY_ID } else { HOTKEY_ID };
                     let result = match pending.combo {
                         None => {
-                            UnregisterHotKey(ptr::null_mut(), HOTKEY_ID);
+                            UnregisterHotKey(ptr::null_mut(), id);
                             Ok(())
                         }
                         Some(combo) => {
-                            UnregisterHotKey(ptr::null_mut(), HOTKEY_ID);
+                            UnregisterHotKey(ptr::null_mut(), id);
                             let flags = to_register_modifiers(combo.mods) | MOD_NOREPEAT;
-                            if RegisterHotKey(ptr::null_mut(), HOTKEY_ID, flags, combo.vk) != 0 {
+                            if RegisterHotKey(ptr::null_mut(), id, flags, combo.vk) != 0 {
                                 Ok(())
                             } else {
                                 Err("Windows refused that shortcut — it may already be in use by another app.".to_string())
@@ -356,9 +360,13 @@ fn spawn_register_thread() {
                     };
                     let _ = pending.resp.send(result);
                 }
-            } else if msg.message == WM_HOTKEY && msg.wParam as i32 == HOTKEY_ID {
+            } else if msg.message == WM_HOTKEY {
                 if let Some(app) = APP_STORE.get() {
-                    crate::toggle_launcher(app);
+                    if msg.wParam as i32 == HOTKEY_ID {
+                        crate::toggle_launcher(app);
+                    } else if msg.wParam as i32 == CLIP_HOTKEY_ID {
+                        crate::show_launcher_window(app, Some("clipboard"), None);
+                    }
                 }
             }
         }
@@ -385,16 +393,25 @@ fn to_register_modifiers(mods: u8) -> u32 {
     out
 }
 
-fn send_register_command(combo: Option<HotkeyCombo>) -> Result<(), String> {
+fn send_register_command(combo: Option<HotkeyCombo>, slot: u8) -> Result<(), String> {
     let Some(tid) = REGISTER_THREAD_ID.get().copied() else {
         return Err("Hotkey service is not ready yet.".into());
     };
     let (tx, rx) = mpsc::channel();
     if let Ok(mut pending) = PENDING_REGISTER.lock() {
-        *pending = Some(PendingRegister { combo, resp: tx });
+        *pending = Some(PendingRegister {
+            slot,
+            combo,
+            resp: tx,
+        });
     }
     unsafe {
-        if PostThreadMessageW(tid, WM_REGISTER_HOTKEY, 0, 0) == 0 {
+        let message = if slot == 1 {
+            WM_REGISTER_CLIP_HOTKEY
+        } else {
+            WM_REGISTER_HOTKEY
+        };
+        if PostThreadMessageW(tid, message, 0, 0) == 0 {
             return Err("Could not reach the hotkey service.".into());
         }
     }
@@ -430,7 +447,7 @@ pub fn apply_hotkey(accelerator: &str) -> Result<String, String> {
         if let Ok(mut guard) = HOOK_COMBO.lock() {
             *guard = None;
         }
-        let _ = send_register_command(None);
+        let _ = send_register_command(None, 0);
         return Ok(canonical);
     }
 
@@ -443,19 +460,38 @@ pub fn apply_hotkey(accelerator: &str) -> Result<String, String> {
         if let Ok(mut guard) = HOOK_COMBO.lock() {
             *guard = Some(combo);
         }
-        let _ = send_register_command(None);
+        let _ = send_register_command(None, 0);
     } else {
         // Non-Windows combos go through the native RegisterHotKey API.
         if let Ok(mut guard) = HOOK_COMBO.lock() {
             *guard = None;
         }
-        send_register_command(Some(combo))?;
+        send_register_command(Some(combo), 0)?;
     }
     Ok(canonical)
 }
 
-/// Installs the global hotkey system and applies the saved shortcut.
-pub fn install(app: AppHandle, initial_hotkey: &str) {
+/// Register the shortcut that opens clipboard history directly. Windows-key
+/// chords are reserved for the main launcher toggle, so clipboard shortcuts
+/// use the native RegisterHotKey path.
+pub fn apply_clipboard_hotkey(accelerator: &str) -> Result<String, String> {
+    let trimmed = accelerator.trim();
+    if trimmed.is_empty() {
+        let _ = send_register_command(None, 1);
+        return Ok(String::new());
+    }
+    let combo = parse_hotkey(trimmed).ok_or_else(|| {
+        "That clipboard shortcut is not valid. Use a modifier (Ctrl, Alt or Shift) plus a key, e.g. Alt+Shift+V.".to_string()
+    })?;
+    if combo.mods & MOD_WIN != 0 {
+        return Err("Clipboard shortcuts cannot use the Windows key; pick a combination like Alt+Shift+V.".into());
+    }
+    send_register_command(Some(combo), 1)?;
+    Ok(combo.canonical())
+}
+
+/// Installs the global hotkey system and applies the saved shortcuts.
+pub fn install(app: AppHandle, initial_hotkey: &str, initial_clipboard_hotkey: &str) {
     let _ = APP_STORE.set(app);
     spawn_register_thread();
     for _ in 0..20 {
@@ -465,9 +501,15 @@ pub fn install(app: AppHandle, initial_hotkey: &str) {
         thread::sleep(Duration::from_millis(25));
     }
     let _ = apply_hotkey(initial_hotkey);
+    let _ = apply_clipboard_hotkey(initial_clipboard_hotkey);
 }
 
 #[tauri::command]
 pub fn set_hotkey(accelerator: String) -> Result<String, String> {
     apply_hotkey(&accelerator)
+}
+
+#[tauri::command]
+pub fn set_clipboard_hotkey(accelerator: String) -> Result<String, String> {
+    apply_clipboard_hotkey(&accelerator)
 }

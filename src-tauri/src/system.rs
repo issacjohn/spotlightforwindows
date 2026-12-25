@@ -1,10 +1,34 @@
 use std::os::windows::process::CommandExt;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    keybd_event, KEYEVENTF_KEYUP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+    VK_MEDIA_STOP, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE,
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+static POWER_TIMER_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn tap_media_key(vk: u16) {
+    unsafe {
+        keybd_event(vk as u8, 0, 0, 0);
+        keybd_event(vk as u8, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+fn format_duration(seconds: u64) -> String {
+    if seconds % 3600 == 0 {
+        format!("{} hour{}", seconds / 3600, if seconds == 3600 { "" } else { "s" })
+    } else if seconds % 60 == 0 {
+        format!("{} minute{}", seconds / 60, if seconds == 60 { "" } else { "s" })
+    } else {
+        format!("{seconds} seconds")
+    }
+}
 
 fn run(program: &str, args: &[&str]) -> Result<(), String> {
     Command::new(program)
@@ -180,6 +204,34 @@ pub fn execute_system_action(action: &str) -> Result<String, String> {
             run("explorer.exe", &["ms-screenclip:"])?;
             Ok("Opened the snipping overlay".into())
         }
+        "media-play-pause" => {
+            tap_media_key(VK_MEDIA_PLAY_PAUSE);
+            Ok("Toggled media playback".into())
+        }
+        "media-next" => {
+            tap_media_key(VK_MEDIA_NEXT_TRACK);
+            Ok("Skipped to the next track".into())
+        }
+        "media-prev" => {
+            tap_media_key(VK_MEDIA_PREV_TRACK);
+            Ok("Went to the previous track".into())
+        }
+        "media-stop" => {
+            tap_media_key(VK_MEDIA_STOP);
+            Ok("Stopped media playback".into())
+        }
+        "volume-mute" => {
+            tap_media_key(VK_VOLUME_MUTE);
+            Ok("Toggled mute".into())
+        }
+        "volume-up" => {
+            tap_media_key(VK_VOLUME_UP);
+            Ok("Volume up".into())
+        }
+        "volume-down" => {
+            tap_media_key(VK_VOLUME_DOWN);
+            Ok("Volume down".into())
+        }
         other => Err(format!("Unknown system action: {other}")),
     }
 }
@@ -187,4 +239,84 @@ pub fn execute_system_action(action: &str) -> Result<String, String> {
 #[tauri::command]
 pub fn system_action(action: String) -> Result<String, String> {
     execute_system_action(&action)
+}
+
+/// Schedule a delayed power action. Shutdown/restart use Windows' native
+/// `shutdown /t` timer; sleep, sign-out and lock run on a lightweight in-process
+/// timer that can be cancelled before it fires.
+#[tauri::command]
+pub fn schedule_power(action: String, seconds: u64) -> Result<String, String> {
+    if !(1..=604_800).contains(&seconds) {
+        return Err("Choose a delay between 1 second and 7 days.".into());
+    }
+    let generation = POWER_TIMER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let label = format_duration(seconds);
+    match action.as_str() {
+        "shutdown" | "restart" => {
+            let flag = if action == "shutdown" { "/s" } else { "/r" };
+            let status = Command::new("shutdown.exe")
+                .args([flag, "/t", &seconds.to_string()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("Could not schedule the power action: {e}"))?;
+            if !status.success() {
+                return Err("Windows could not schedule that power action. Cancel any pending shutdown first.".into());
+            }
+            let verb = if action == "shutdown" { "Shut down" } else { "Restart" };
+            Ok(format!("{verb} scheduled in {label}. Run “cancel shutdown” to abort."))
+        }
+        "sleep" | "signout" | "lock" => {
+            let action_owned = action.clone();
+            std::thread::spawn(move || {
+                let mut remaining = seconds;
+                while remaining > 0 {
+                    if POWER_TIMER_GEN.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    let step = remaining.min(1);
+                    std::thread::sleep(Duration::from_secs(step));
+                    remaining -= step;
+                }
+                if POWER_TIMER_GEN.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let _ = execute_system_action(&action_owned);
+            });
+            let verb = match action.as_str() {
+                "sleep" => "Sleep",
+                "signout" => "Sign out",
+                _ => "Lock",
+            };
+            Ok(format!("{verb} scheduled in {label}. Run “cancel shutdown” to abort."))
+        }
+        other => Err(format!("Unknown scheduled action: {other}")),
+    }
+}
+
+#[tauri::command]
+pub fn cancel_power_timer() -> Result<String, String> {
+    POWER_TIMER_GEN.fetch_add(1, Ordering::SeqCst);
+    // /a aborts a pending shutdown or restart. It fails harmlessly when none is
+    // scheduled, so the result is intentionally ignored.
+    let _ = Command::new("shutdown.exe")
+        .args(["/a"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+    Ok("Cancelled any scheduled shutdown, restart, sleep or sign-out".into())
+}
+
+/// Open a Windows Settings page such as `ms-settings:display`.
+#[tauri::command]
+pub fn open_settings_page(uri: String) -> Result<(), String> {
+    let uri = uri.trim();
+    if !uri.starts_with("ms-settings:") || uri.len() > 200 {
+        return Err("Unsupported settings page.".into());
+    }
+    if !uri
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-' | '/' | '?' | '=' | '&' | '%' | '#'))
+    {
+        return Err("Unsupported settings page.".into());
+    }
+    run("cmd.exe", &["/C", "start", "", uri]).map_err(|e| format!("Could not open Settings: {e}"))
 }

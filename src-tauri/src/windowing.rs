@@ -21,6 +21,8 @@ pub struct WindowInfo {
     pub hwnd: isize,
     pub title: String,
     pub process: String,
+    #[serde(rename = "exePath")]
+    pub exe_path: String,
 }
 
 fn window_title(hwnd: HWND) -> String {
@@ -38,21 +40,22 @@ fn window_title(hwnd: HWND) -> String {
     }
 }
 
-fn process_name(pid: u32) -> String {
+fn process_info(pid: u32) -> (String, String) {
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {
-            return String::new();
+            return (String::new(), String::new());
         }
         let mut buf = vec![0u16; 1024];
         let mut size = buf.len() as u32;
         let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size);
         CloseHandle(handle);
         if ok == 0 || size == 0 {
-            return String::new();
+            return (String::new(), String::new());
         }
         let full = String::from_utf16_lossy(&buf[..size as usize]);
-        full.rsplit(['\\', '/']).next().unwrap_or(&full).to_string()
+        let name = full.rsplit(['\\', '/']).next().unwrap_or(&full).to_string();
+        (name, full)
     }
 }
 
@@ -82,7 +85,7 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
     if title.is_empty() || title == "Program Manager" || title == "Default IME" {
         return 1;
     }
-    let process = process_name(pid);
+    let (process, exe_path) = process_info(pid);
     // Skip known shell-only surfaces.
     let proc_lower = process.to_lowercase();
     if matches!(
@@ -95,6 +98,7 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
         hwnd: hwnd as isize,
         title,
         process,
+        exe_path,
     });
     if data.items.len() >= 250 { 0 } else { 1 }
 }

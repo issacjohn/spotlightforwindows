@@ -5,6 +5,9 @@ import WindowsView from "./components/WindowsView";
 import NotesView from "./components/NotesView";
 import ToolboxView from "./components/ToolboxView";
 import SettingsView from "./components/SettingsView";
+import HelpView from "./components/HelpView";
+import PreviewDialog from "./components/PreviewDialog";
+import WelcomeDialog from "./components/WelcomeDialog";
 import {
   ConfirmDialog,
   FooterBar,
@@ -91,6 +94,7 @@ export default function App() {
         {spot.view.name === "notes" && <NotesView spot={spot} />}
         {spot.view.name === "toolbox" && <ToolboxView spot={spot} />}
         {spot.view.name === "settings" && <SettingsView spot={spot} />}
+        {spot.view.name === "help" && <HelpView spot={spot} />}
 
         <FooterBar
           hotkey={spot.data.settings.hotkey}
@@ -105,6 +109,8 @@ export default function App() {
             onCancel={spot.cancelConfirm}
           />
         )}
+        <PreviewDialog spot={spot} />
+        <WelcomeDialog spot={spot} />
       </div>
     </div>
   );

@@ -3,6 +3,8 @@ import {
   ClipboardList,
   ClipboardPaste,
   Copy,
+  FolderOpen,
+  Image as ImageIcon,
   Pin,
   PinOff,
   Search,
@@ -10,7 +12,137 @@ import {
 } from "lucide-react";
 import type { Spotlight } from "../hooks/useSpotlight";
 import { formatDateFull, formatRelativeTime } from "../lib/fuzzy";
+import { useClipImage } from "../lib/icons";
+import type { ClipEntry } from "../lib/types";
 import { Kbd, PanelHeader } from "./ui";
+
+function clipTitle(entry: ClipEntry): string {
+  if (entry.kind === "image") {
+    return `Image · ${entry.width ?? 0} × ${entry.height ?? 0}`;
+  }
+  if (entry.kind === "files") {
+    const names = entry.files.map((f) => f.split(/[\\/]/).pop() || f);
+    const shown = names.slice(0, 2).join(", ");
+    return names.length > 2 ? `${shown} +${names.length - 2} more` : shown || "Files";
+  }
+  const preview = entry.text.replace(/\s+/g, " ").trim();
+  return preview || "(empty)";
+}
+
+function clipKindLabel(entry: ClipEntry): string {
+  if (entry.kind === "image") return "Image";
+  if (entry.kind === "files") return `${entry.files.length} file${entry.files.length === 1 ? "" : "s"}`;
+  return `${entry.text.length.toLocaleString()} chars`;
+}
+
+function ClipPreview({ entry, spot }: { entry: ClipEntry; spot: Spotlight }) {
+  const imageSrc = useClipImage(entry.kind === "image" ? entry.id : undefined);
+  const pasteLabel = spot.data.settings.pasteOnAction ? "Paste" : "Copy";
+  const isText = entry.kind === "text";
+  return (
+    <div className="preview-card">
+      <div className="preview-head">
+        <span className="preview-head-text">
+          <span className="preview-kind">Clipboard entry</span>
+          <span className="preview-title preview-title--small">
+            {formatRelativeTime(entry.createdAt)}
+          </span>
+        </span>
+      </div>
+
+      {isText && <pre className="preview-pre preview-pre--tall">{entry.text}</pre>}
+
+      {entry.kind === "image" && (
+        <div className="clip-image-wrap">
+          {imageSrc ? (
+            <img className="clip-image-preview" src={imageSrc} alt="Clipboard image preview" />
+          ) : (
+            <div className="clip-image-loading">Loading image…</div>
+          )}
+        </div>
+      )}
+
+      {entry.kind === "files" && (
+        <div className="clip-files-list">
+          {entry.files.map((file) => (
+            <div className="clip-file-row" key={file} title={file}>
+              <FolderOpen size={14} />
+              <div className="clip-file-text">
+                <span className="clip-file-name">{file.split(/[\\/]/).pop() || file}</span>
+                <span className="clip-file-path">{file}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="preview-details">
+        <div className="detail-row">
+          <span className="detail-label">Captured</span>
+          <span className="detail-value">{formatDateFull(entry.createdAt)}</span>
+        </div>
+        {isText && (
+          <div className="detail-row">
+            <span className="detail-label">Length</span>
+            <span className="detail-value">{entry.text.length.toLocaleString()} characters</span>
+          </div>
+        )}
+        {entry.kind === "image" && (
+          <div className="detail-row">
+            <span className="detail-label">Dimensions</span>
+            <span className="detail-value">
+              {entry.width ?? 0} × {entry.height ?? 0} px
+            </span>
+          </div>
+        )}
+        {entry.kind === "files" && (
+          <div className="detail-row">
+            <span className="detail-label">Files</span>
+            <span className="detail-value">{entry.files.length}</span>
+          </div>
+        )}
+      </div>
+      <div className="preview-actions">
+        <button
+          type="button"
+          className="btn btn-primary btn-small"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void spot.pasteClipEntry(entry)}
+        >
+          <ClipboardPaste size={14} />
+          {pasteLabel}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-small"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void spot.pasteClipEntry(entry, true)}
+        >
+          <Copy size={14} />
+          Copy
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-small"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void spot.togglePinClip(entry.id)}
+        >
+          {entry.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+          {entry.pinned ? "Unpin" : "Pin"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-small btn-ghost-danger"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => void spot.deleteClip(entry.id)}
+        >
+          <Trash2 size={14} />
+          Delete
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export default function ClipboardView({ spot }: { spot: Spotlight }) {
   const [search, setSearch] = useState("");
@@ -22,7 +154,14 @@ export default function ClipboardView({ spot }: { spot: Spotlight }) {
     if (!q) return spot.clipboard;
     const tokens = q.split(/\s+/).filter(Boolean);
     return spot.clipboard.filter((entry) => {
-      const hay = entry.text.toLowerCase();
+      const hay = [
+        entry.text,
+        entry.files.join(" "),
+        entry.kind,
+        entry.kind === "image" ? "image picture screenshot" : "",
+      ]
+        .join(" ")
+        .toLowerCase();
       return tokens.every((token) => hay.includes(token));
     });
   }, [spot.clipboard, search]);
@@ -57,12 +196,9 @@ export default function ClipboardView({ spot }: { spot: Spotlight }) {
         event.preventDefault();
         if (!selected) return;
         if (event.ctrlKey || event.metaKey) {
-          void spot.outputText(selected.text, {
-            copyOnly: true,
-            successMessage: "Copied to clipboard",
-          });
+          void spot.pasteClipEntry(selected, true);
         } else {
-          void spot.outputText(selected.text);
+          void spot.pasteClipEntry(selected);
         }
       } else if (event.key === "Escape") {
         event.preventDefault();
@@ -136,14 +272,19 @@ export default function ClipboardView({ spot }: { spot: Spotlight }) {
               </div>
               <div className="results-empty-sub">
                 {spot.clipboard.length === 0
-                  ? "Copy some text and it will show up here automatically."
+                  ? "Copy text, images or files and they will show up here automatically. Sensitive data from password managers is skipped."
                   : "Try a different filter."}
               </div>
             </div>
           ) : (
             filtered.map((entry, index) => {
               const isSelected = index === clamped;
-              const preview = entry.text.replace(/\s+/g, " ").trim();
+              const GripIcon =
+                entry.kind === "image"
+                  ? ImageIcon
+                  : entry.kind === "files"
+                    ? FolderOpen
+                    : ClipboardList;
               return (
                 <div
                   key={entry.id}
@@ -155,15 +296,15 @@ export default function ClipboardView({ spot }: { spot: Spotlight }) {
                   onMouseMove={() => {
                     if (index !== clamped) setSelectedIndex(index);
                   }}
-                  onClick={() => void spot.outputText(entry.text)}
+                  onClick={() => void spot.pasteClipEntry(entry)}
                 >
                   <span className="glyph clipboard-glyph">
-                    <ClipboardList size={17} />
+                    <GripIcon size={17} />
                   </span>
                   <div className="result-text">
-                    <div className="result-title result-title--clip">{preview || "(empty)"}</div>
+                    <div className="result-title result-title--clip">{clipTitle(entry)}</div>
                     <div className="result-subtitle">
-                      {formatRelativeTime(entry.createdAt)} · {entry.text.length.toLocaleString()} chars
+                      {formatRelativeTime(entry.createdAt)} · {clipKindLabel(entry)}
                     </div>
                   </div>
                   {entry.pinned && (
@@ -179,70 +320,7 @@ export default function ClipboardView({ spot }: { spot: Spotlight }) {
 
         <aside className="preview-pane" aria-label="Clipboard entry">
           {selected ? (
-            <div className="preview-card">
-              <div className="preview-head">
-                <span className="preview-head-text">
-                  <span className="preview-kind">Clipboard entry</span>
-                  <span className="preview-title preview-title--small">
-                    {formatRelativeTime(selected.createdAt)}
-                  </span>
-                </span>
-              </div>
-              <pre className="preview-pre preview-pre--tall">{selected.text}</pre>
-              <div className="preview-details">
-                <div className="detail-row">
-                  <span className="detail-label">Captured</span>
-                  <span className="detail-value">{formatDateFull(selected.createdAt)}</span>
-                </div>
-                <div className="detail-row">
-                  <span className="detail-label">Length</span>
-                  <span className="detail-value">{selected.text.length.toLocaleString()} characters</span>
-                </div>
-              </div>
-              <div className="preview-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-small"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void spot.outputText(selected.text)}
-                >
-                  <ClipboardPaste size={14} />
-                  {spot.data.settings.pasteOnAction ? "Paste" : "Copy"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() =>
-                    void spot.outputText(selected.text, {
-                      copyOnly: true,
-                      successMessage: "Copied to clipboard",
-                    })
-                  }
-                >
-                  <Copy size={14} />
-                  Copy
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void spot.togglePinClip(selected.id)}
-                >
-                  {selected.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-                  {selected.pinned ? "Unpin" : "Pin"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-small btn-ghost-danger"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => void spot.deleteClip(selected.id)}
-                >
-                  <Trash2 size={14} />
-                  Delete
-                </button>
-              </div>
-            </div>
+            <ClipPreview entry={selected} spot={spot} />
           ) : (
             <div className="preview-empty">
               <div className="preview-empty-icon">
@@ -250,8 +328,9 @@ export default function ClipboardView({ spot }: { spot: Spotlight }) {
               </div>
               <div className="preview-empty-title">Clipboard history</div>
               <div className="preview-empty-sub">
-                Everything you copy stays on this PC. Press <Kbd>Enter</Kbd> to paste an entry,{" "}
-                <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> to copy it only.
+                Everything you copy stays on this PC. Sensitive entries marked by password managers
+                are skipped. Press <Kbd>Enter</Kbd> to paste an entry, <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd>{" "}
+                to copy it only.
               </div>
             </div>
           )}

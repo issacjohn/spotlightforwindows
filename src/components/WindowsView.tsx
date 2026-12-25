@@ -140,7 +140,16 @@ export default function WindowsView({ spot }: { spot: Spotlight }) {
                   }}
                   onClick={() => void spot.focusWindow(win)}
                 >
-                  <AppGlyph name={cleanProcess} seed={cleanProcess} size={34} />
+                  <AppGlyph
+                    name={cleanProcess}
+                    seed={cleanProcess}
+                    size={34}
+                    filePath={
+                      cleanProcess.toLowerCase() === "applicationframehost"
+                        ? undefined
+                        : win.exePath
+                    }
+                  />
                   <div className="result-text">
                     <div className="result-title">{win.title}</div>
                     <div className="result-subtitle">{cleanProcess}</div>
@@ -159,6 +168,11 @@ export default function WindowsView({ spot }: { spot: Spotlight }) {
                   name={selected.process.replace(/\.exe$/i, "") || "App"}
                   seed={selected.process}
                   size={42}
+                  filePath={
+                    selected.process.toLowerCase() === "applicationframehost.exe"
+                      ? undefined
+                      : selected.exePath
+                  }
                 />
                 <div className="preview-head-text">
                   <div className="preview-title preview-title--small">{selected.title}</div>

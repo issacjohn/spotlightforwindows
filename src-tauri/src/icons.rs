@@ -40,6 +40,11 @@ impl IconCache {
 
     fn set(&self, key: String, value: Option<String>) {
         if let Ok(mut entries) = self.entries.lock() {
+            // Keep the cache bounded: each PNG data URL is a few kilobytes and
+            // the launcher may touch hundreds of files in one session.
+            if entries.len() >= 512 && !entries.contains_key(&key) {
+                entries.clear();
+            }
             entries.insert(key, value);
         }
     }
@@ -181,6 +186,11 @@ fn extract_icon_png(parsing_name: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+fn to_data_url(png: Vec<u8>) -> String {
+    let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+    format!("data:image/png;base64,{encoded}")
+}
+
 fn icon_data_url(app_id: &str) -> Option<String> {
     let app_id = app_id.trim();
     if app_id.is_empty() {
@@ -198,11 +208,18 @@ fn icon_data_url(app_id: &str) -> Option<String> {
 
     for candidate in candidates {
         if let Ok(png) = extract_icon_png(&candidate) {
-            let encoded = base64::engine::general_purpose::STANDARD.encode(png);
-            return Some(format!("data:image/png;base64,{encoded}"));
+            return Some(to_data_url(png));
         }
     }
     None
+}
+
+fn path_icon_data_url(path: &str) -> Option<String> {
+    let path = path.trim();
+    if path.is_empty() || !std::path::Path::new(path).exists() {
+        return None;
+    }
+    extract_icon_png(path).ok().map(to_data_url)
 }
 
 /// Resolve the real Windows icon for a Start Menu app id.
@@ -218,7 +235,7 @@ pub async fn get_app_icon(
     if app_id.is_empty() {
         return Ok(None);
     }
-    if let Some(cached) = state.icon_cache.get(&app_id) {
+    if let Some(cached) = state.icon_cache.get(&format!("app:{app_id}")) {
         return Ok(cached);
     }
 
@@ -226,7 +243,31 @@ pub async fn get_app_icon(
     let icon = tauri::async_runtime::spawn_blocking(move || icon_data_url(&lookup))
         .await
         .unwrap_or(None);
-    state.icon_cache.set(app_id, icon.clone());
+    state.icon_cache.set(format!("app:{app_id}"), icon.clone());
+    Ok(icon)
+}
+
+/// Resolve the real Windows shell icon for any file, folder or executable path.
+/// The cached key is lowercased because Windows paths are case-insensitive.
+#[tauri::command]
+pub async fn get_path_icon(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Option<String>, String> {
+    let path = path.trim().to_string();
+    if path.is_empty() || path.len() > 1024 {
+        return Ok(None);
+    }
+    let key = format!("path:{}", path.to_lowercase());
+    if let Some(cached) = state.icon_cache.get(&key) {
+        return Ok(cached);
+    }
+
+    let lookup = path.clone();
+    let icon = tauri::async_runtime::spawn_blocking(move || path_icon_data_url(&lookup))
+        .await
+        .unwrap_or(None);
+    state.icon_cache.set(key, icon.clone());
     Ok(icon)
 }
 
