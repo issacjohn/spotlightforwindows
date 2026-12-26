@@ -13,7 +13,7 @@ A blazing-fast, completely free Spotlight / Raycast-style command bar for Window
 
 SpotlightForWindows brings a modern keyboard-first launcher to Windows 10 and 11. Press one hotkey and launch apps, find files, calculate, convert units, manage windows, paste clipboard history and snippets, use developer tools, pick emojis, write quick notes, or trigger system actions — without paying for a subscription.
 
-![SpotlightForWindows home screen](docs/screenshots/home.png)
+![SpotlightForWindows running on Windows 11 with real application icons](docs/screenshots/home-live.png)
 
 ## Features
 
