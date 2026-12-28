@@ -203,7 +203,7 @@ export function useSpotlight() {
   const [ready, setReady] = useState(false);
   const [data, setData] = useState<AppData>(DEFAULT_APP_DATA);
   const [appInfo, setAppInfo] = useState<AppInfo>({
-    version: "0.2.0",
+    version: "0.2.1",
     name: "SpotlightForWindows",
     platform: "windows",
     dataDir: "",

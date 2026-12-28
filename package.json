@@ -1,7 +1,7 @@
 {
   "name": "spotlight-for-windows",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A blazing-fast, completely free Spotlight-style launcher and command bar for Windows.",
   "author": "Issac John",
   "license": "MIT",

@@ -10,7 +10,6 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::AppState;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const CACHE_TTL_MS: u64 = 6 * 60 * 60 * 1000;
 
 static CACHE_SAVED_AT: AtomicU64 = AtomicU64::new(0);
 static REFRESHING: AtomicBool = AtomicBool::new(false);
@@ -78,7 +77,83 @@ fn save_cache(apps: &[AppEntry]) {
     CACHE_SAVED_AT.store(cache.saved_at, Ordering::SeqCst);
 }
 
+/// Enumerate `shell:AppsFolder` directly through COM. This is the same data
+/// source as `Get-StartApps` but takes milliseconds and does not spawn
+/// PowerShell, so we can refresh when apps are installed or removed.
+fn scan_start_apps_shell() -> Result<Vec<AppEntry>, String> {
+    use windows::core::{PCWSTR, PWSTR};
+    use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName,
+        SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    };
+
+    unsafe fn take_string(value: windows::core::Result<PWSTR>) -> Option<String> {
+        let ptr = value.ok()?;
+        if ptr.is_null() {
+            return None;
+        }
+        let text = ptr.to_string().ok();
+        CoTaskMemFree(Some(ptr.0 as *const core::ffi::c_void));
+        text
+    }
+
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let folder_name: Vec<u16> = "shell:AppsFolder\0".encode_utf16().collect();
+        let folder: IShellItem =
+            SHCreateItemFromParsingName(PCWSTR(folder_name.as_ptr()), None)
+                .map_err(|e| format!("Could not open AppsFolder: {e}"))?;
+        let enumerator: IEnumShellItems = folder
+            .BindToHandler(None, &BHID_EnumItems)
+            .map_err(|e| format!("Could not enumerate AppsFolder: {e}"))?;
+        let mut apps: Vec<AppEntry> = Vec::new();
+        loop {
+            let mut items: [Option<IShellItem>; 1] = [None];
+            let mut fetched = 0u32;
+            if enumerator.Next(&mut items, Some(&mut fetched)).is_err() || fetched == 0 {
+                break;
+            }
+            let Some(item) = items[0].take() else {
+                continue;
+            };
+            let Some(name) = take_string(item.GetDisplayName(SIGDN_NORMALDISPLAY)) else {
+                continue;
+            };
+            let Some(app_id) = take_string(item.GetDisplayName(SIGDN_PARENTRELATIVEPARSING)) else {
+                continue;
+            };
+            let name = name.trim().to_string();
+            let app_id = app_id.trim().to_string();
+            if name.is_empty() || app_id.is_empty() {
+                continue;
+            }
+            apps.push(AppEntry {
+                id: format!("app-{app_id}"),
+                name,
+                app_id,
+            });
+        }
+        Ok(apps)
+    }
+}
+
+fn finalize_apps(mut apps: Vec<AppEntry>) -> Result<Vec<AppEntry>, String> {
+    if apps.is_empty() {
+        return Err("No Start Menu apps were found.".into());
+    }
+    let mut seen = HashSet::new();
+    apps.retain(|app| seen.insert(app.app_id.to_lowercase()));
+    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(apps)
+}
+
 fn scan_start_apps() -> Result<Vec<AppEntry>, String> {
+    if let Ok(apps) = scan_start_apps_shell() {
+        if let Ok(finalized) = finalize_apps(apps) {
+            return Ok(finalized);
+        }
+    }
     let script = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Get-StartApps | Select-Object Name, AppID | ConvertTo-Json -Compress";
     let output = Command::new("powershell.exe")
         .args([
@@ -137,14 +212,7 @@ fn scan_start_apps() -> Result<Vec<AppEntry>, String> {
         }
     }
 
-    if apps.is_empty() {
-        return Err("No Start Menu apps were found.".into());
-    }
-
-    let mut seen = HashSet::new();
-    apps.retain(|app| seen.insert(app.app_id.to_lowercase()));
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    Ok(apps)
+    finalize_apps(apps)
 }
 
 fn collect_lnks(dir: &Path, out: &mut Vec<AppEntry>) {
@@ -181,6 +249,26 @@ fn apps_changed(old: &[AppEntry], new: &[AppEntry]) -> bool {
         .any(|(a, b)| a.app_id != b.app_id || a.name != b.name)
 }
 
+fn store_scanned_apps(app: &AppHandle, apps: Vec<AppEntry>) -> bool {
+    save_cache(&apps);
+    let state = app.state::<AppState>();
+    let changed = match state.apps.lock() {
+        Ok(mut guard) => {
+            let changed = guard
+                .as_deref()
+                .map(|old| apps_changed(old, &apps))
+                .unwrap_or(true);
+            *guard = Some(apps.clone());
+            changed
+        }
+        Err(_) => false,
+    };
+    if changed {
+        let _ = app.emit("apps://changed", &apps);
+    }
+    changed
+}
+
 fn refresh_in_background(app: AppHandle) {
     if REFRESHING.swap(true, Ordering::SeqCst) {
         return;
@@ -190,28 +278,133 @@ fn refresh_in_background(app: AppHandle) {
         REFRESHING.store(false, Ordering::SeqCst);
         match result {
             Ok(apps) => {
-                save_cache(&apps);
-                let state = app.state::<AppState>();
-                let changed = match state.apps.lock() {
-                    Ok(mut guard) => {
-                        let changed = guard
-                            .as_deref()
-                            .map(|old| apps_changed(old, &apps))
-                            .unwrap_or(true);
-                        *guard = Some(apps.clone());
-                        changed
-                    }
-                    Err(_) => false,
-                };
-                if changed {
-                    let _ = app.emit("apps://changed", &apps);
-                }
+                store_scanned_apps(&app, apps);
             }
             Err(err) => {
                 crate::store::append_log("apps", &format!("Background app refresh failed: {err}"));
             }
         }
     });
+}
+
+fn start_menu_roots() -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(dir) = dirs::data_dir() {
+        roots.push(dir.join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    if let Some(dir) = std::env::var_os("ProgramData").map(std::path::PathBuf::from) {
+        roots.push(dir.join("Microsoft\\Windows\\Start Menu\\Programs"));
+    }
+    roots
+}
+
+/// Cheap fingerprint of the Start Menu shortcut folders. New Win32 installs
+/// add or change `.lnk` files, which changes this hash so the watcher can do a
+/// full shell enumeration only when something actually happened.
+fn start_menu_fingerprint() -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for b in bytes {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+    };
+    for root in start_menu_roots() {
+        for entry in walkdir::WalkDir::new(&root)
+            .max_depth(6)
+            .follow_links(false)
+            .into_iter()
+            .flatten()
+            .take(4000)
+        {
+            if entry.depth() == 0 {
+                continue;
+            }
+            mix(entry.path().to_string_lossy().as_bytes());
+            if let Ok(meta) = entry.metadata() {
+                mix(&meta.len().to_le_bytes());
+                if let Ok(modified) = meta.modified() {
+                    if let Ok(duration) = modified.duration_since(UNIX_EPOCH) {
+                        mix(&(duration.as_millis() as u64).to_le_bytes());
+                    }
+                }
+            }
+        }
+    }
+    hash
+}
+
+fn apply_watcher_scan(app: &AppHandle) -> bool {
+    let Ok(apps) = scan_start_apps_shell().and_then(finalize_apps) else {
+        return false;
+    };
+    let state = app.state::<AppState>();
+    let current = state.apps.lock().ok().and_then(|g| g.clone());
+    let changed = current
+        .as_deref()
+        .map(|old| apps_changed(old, &apps))
+        .unwrap_or(true);
+    if changed {
+        store_scanned_apps(app, apps);
+    }
+    changed
+}
+
+/// Keep the app list in sync with installs/removals:
+/// - poll a cheap Start Menu fingerprint every 4 seconds (zero shell overhead),
+/// - run a full shell enumeration when shortcuts changed and once more shortly
+///   after (the shell can register a new app a moment after its shortcut),
+/// - refresh from the shell every 60 seconds to pick up Store/UWP changes that
+///   do not touch the Start Menu folders.
+pub fn start_watcher(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut fingerprint = start_menu_fingerprint();
+        let mut last_full = std::time::Instant::now();
+        let mut followup = false;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            if REFRESHING.load(Ordering::SeqCst) {
+                continue;
+            }
+            let current_fp = start_menu_fingerprint();
+            let dirs_changed = current_fp != fingerprint;
+            let full_due = last_full.elapsed() >= std::time::Duration::from_secs(60);
+            if !dirs_changed && !full_due && !followup {
+                continue;
+            }
+            if dirs_changed {
+                fingerprint = current_fp;
+            }
+            let was_followup = followup;
+            followup = false;
+            if dirs_changed {
+                // Re-check once more on the next tick in case the shell needed
+                // a moment to publish the newly installed app.
+                followup = true;
+            }
+            if full_due {
+                last_full = std::time::Instant::now();
+            }
+            let changed = apply_watcher_scan(&app);
+            if was_followup && changed {
+                followup = false;
+            }
+        }
+    });
+}
+
+static LAST_SHOW_REFRESH: AtomicU64 = AtomicU64::new(0);
+
+/// Called when the launcher becomes visible. Debounced background refresh so
+/// an app installed a second ago shows up without waiting for the watcher.
+pub fn refresh_on_show(app: &AppHandle) {
+    let now = now_ms();
+    let last = LAST_SHOW_REFRESH.load(Ordering::Relaxed);
+    if now.saturating_sub(last) < 1500 {
+        return;
+    }
+    LAST_SHOW_REFRESH.store(now, Ordering::Relaxed);
+    refresh_in_background(app.clone());
 }
 
 #[tauri::command]
@@ -223,10 +416,11 @@ pub async fn index_apps(
     let force = force.unwrap_or(false);
     let existing = state.apps.lock().ok().and_then(|c| c.clone());
     if let Some(cached) = existing {
-        let age = now_ms().saturating_sub(CACHE_SAVED_AT.load(Ordering::SeqCst));
-        if force || age > CACHE_TTL_MS {
-            refresh_in_background(app);
-        }
+        // Always refresh in the background; shell enumeration is fast, so apps
+        // installed while SpotlightForWindows was closed show up moments after
+        // launch without delaying the first paint.
+        let _ = force;
+        refresh_in_background(app);
         return Ok(cached);
     }
 
@@ -236,9 +430,7 @@ pub async fn index_apps(
             if let Ok(mut guard) = state.apps.lock() {
                 *guard = Some(cache.apps.clone());
             }
-            if now_ms().saturating_sub(cache.saved_at) > CACHE_TTL_MS {
-                refresh_in_background(app);
-            }
+            refresh_in_background(app);
             return Ok(cache.apps);
         }
     }
@@ -272,4 +464,37 @@ pub fn launch_app_id(app_id: &str) -> Result<(), String> {
 #[tauri::command]
 pub fn launch_app(app_id: String) -> Result<(), String> {
     launch_app_id(&app_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "diagnostic: requires a live Windows shell"]
+    fn shell_enumeration_probe() {
+        let start = std::time::Instant::now();
+        let shell = scan_start_apps_shell().and_then(finalize_apps).expect("shell enum");
+        let first_ms = start.elapsed().as_millis();
+        let start2 = std::time::Instant::now();
+        let shell2 = scan_start_apps_shell().and_then(finalize_apps).expect("shell enum 2");
+        let second_ms = start2.elapsed().as_millis();
+        println!("shell apps: {} (first {first_ms}ms, second {second_ms}ms)", shell.len());
+        for app in shell.iter().take(12) {
+            println!("  {} => {}", app.name, app.app_id);
+        }
+        assert_eq!(shell.len(), shell2.len());
+        let ps = scan_start_apps().expect("powershell scan");
+        println!("powershell apps: {}", ps.len());
+        for app in &ps {
+            if !shell.iter().any(|s| s.app_id.eq_ignore_ascii_case(&app.app_id)) {
+                println!("  only-in-powershell: {} => {}", app.name, app.app_id);
+            }
+        }
+        for app in &shell {
+            if !ps.iter().any(|p| p.app_id.eq_ignore_ascii_case(&app.app_id)) {
+                println!("  only-in-shell: {} => {}", app.name, app.app_id);
+            }
+        }
+    }
 }

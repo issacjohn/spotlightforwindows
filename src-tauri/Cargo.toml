@@ -1,6 +1,6 @@
 [package]
 name = "spotlightforwindows"
-version = "0.2.0"
+version = "0.2.1"
 description = "A blazing-fast, completely free Spotlight-style launcher and command bar for Windows."
 authors = ["Issac John"]
 license = "MIT"

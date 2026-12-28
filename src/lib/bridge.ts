@@ -171,7 +171,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     switch (cmd) {
       case "get_app_info":
         return {
-          version: "0.2.0",
+          version: "0.2.1",
           name: "SpotlightForWindows",
           platform: "browser-preview",
           dataDir: "C:\\Users\\issac\\AppData\\Roaming\\SpotlightForWindows",
@@ -355,7 +355,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
         return "Preview mode — action simulated";
       case "get_diagnostics":
         return {
-          version: "0.2.0",
+          version: "0.2.1",
           dataDir: "C:\\Users\\issac\\AppData\\Roaming\\SpotlightForWindows",
           cacheDir: "C:\\Users\\issac\\AppData\\Local\\SpotlightForWindows\\cache",
           logPath: "C:\\Users\\issac\\AppData\\Roaming\\SpotlightForWindows\\logs\\app.log",

@@ -41,7 +41,7 @@ SpotlightForWindows brings a modern keyboard-first launcher to Windows 10 and 11
 
 ### Screenshots
 
-| What's new in v0.2.0 | File preview |
+| What's new in v0.2.1 | File preview |
 |---|---|
 | ![Welcome](docs/screenshots/welcome.png) | ![File preview](docs/screenshots/file-preview.png) |
 
@@ -147,7 +147,7 @@ docs/                Design system and README screenshots
 3. Commit and push, then create a GitHub Release tagged `v<version>` and attach the installer plus a SHA-256 checksum.
 4. Installed apps discover the release through **Check for Updates** (or the daily background check), download the installer, close themselves, and open the setup window.
 
-## Known limitations (v0.2.0)
+## Known limitations (v0.2.1)
 
 - No AI assistant in this build — intentionally skipped for now.
 - No plugin marketplace or public extension SDK yet; custom commands cover scripts and `.exe`/`.bat`/`.ps1` workflows.

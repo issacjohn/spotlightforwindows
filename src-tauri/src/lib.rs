@@ -168,6 +168,9 @@ fn now_millis() -> u64 {
 }
 
 pub fn show_launcher_window(app: &AppHandle, view: Option<&str>, section: Option<&str>) {
+    // Refresh the Start Menu apps in the background whenever the launcher opens
+    // so freshly installed apps appear automatically.
+    apps::refresh_on_show(app);
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
@@ -198,6 +201,20 @@ pub fn show_launcher_window(app: &AppHandle, view: Option<&str>, section: Option
         "launcher://shown",
         json!({ "view": view, "section": section }),
     );
+    // Always hand the frontend the latest indexed app list when the launcher
+    // opens. This covers events emitted while the webview was still booting
+    // and keeps newly installed apps available without a restart.
+    if let Some(apps) = app
+        .state::<AppState>()
+        .apps
+        .lock()
+        .ok()
+        .and_then(|guard| guard.clone())
+    {
+        if !apps.is_empty() {
+            let _ = app.emit("apps://changed", &apps);
+        }
+    }
     let retry_app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(180));
@@ -415,6 +432,7 @@ pub fn run() {
             setup_tray(app)?;
             clipboard::start_monitor(handle.clone());
             reminders::start_scheduler(handle.clone());
+            apps::start_watcher(handle.clone());
             let (hotkey_value, clipboard_hotkey) = {
                 let state = app.state::<AppState>();
                 (state.initial_hotkey.clone(), state.clipboard_hotkey.clone())

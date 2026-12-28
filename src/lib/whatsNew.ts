@@ -6,6 +6,18 @@ export interface ReleaseHighlights {
 }
 
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  "0.2.1": {
+    version: "0.2.1",
+    title: "What's new in v0.2.1",
+    summary: "Newly installed apps now appear automatically — no restart or manual reindex needed.",
+    highlights: [
+      "New Start Menu apps show up within seconds of installing, even while the launcher is open",
+      "Removed apps disappear automatically too",
+      "App lists refresh in the background with a fast native shell scan — no PowerShell on warm starts",
+      "Refreshes when the launcher opens so apps installed while it was closed appear immediately",
+      "Faster cold app indexing by reading the Windows shell directly instead of launching PowerShell",
+    ],
+  },
   "0.2.0": {
     version: "0.2.0",
     title: "What's new in v0.2.0",
