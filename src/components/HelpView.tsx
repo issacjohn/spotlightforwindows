@@ -72,6 +72,8 @@ const FILE_FILTERS: Array<{ prefix: string; label: string; example: string }> = 
 ];
 
 const NATURAL: Array<{ example: string; label: string }> = [
+  { example: "screenshot", label: "Select a region, annotate with arrows, shapes, text, highlighter or pixelate, then copy or save" },
+  { example: "PrintScreen", label: "Default screenshot shortcut — opens the region editor (changeable in Settings → General)" },
   { example: "timer 5m", label: "Start a 5-minute timer with a Windows notification" },
   { example: "remind me in 20 minutes to stretch", label: "Set a reminder" },
   { example: "shutdown in 30 minutes", label: "Schedule a shutdown, restart, sleep, sign-out or lock" },

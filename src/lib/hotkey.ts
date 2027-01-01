@@ -39,6 +39,9 @@ const KEY_ALIASES: Record<string, string> = {
   arrowdown: "Down",
   arrowleft: "Left",
   arrowright: "Right",
+  printscreen: "PrintScreen",
+  prtsc: "PrintScreen",
+  prtscr: "PrintScreen",
   plus: "Plus",
   minus: "Minus",
   comma: "Comma",
@@ -51,7 +54,7 @@ export function normalizeHotkey(input: string): string | null {
     .split("+")
     .map((part) => part.trim())
     .filter(Boolean);
-  if (parts.length < 2) return null;
+  if (parts.length < 1) return null;
 
   const mods = new Set<Modifier>();
   let key: string | null = null;
@@ -85,7 +88,8 @@ export function normalizeHotkey(input: string): string | null {
     else return null;
   }
 
-  if (!key || mods.size === 0) return null;
+  // Bare keys are only valid for PrintScreen (the default screenshot shortcut).
+  if (!key || (mods.size === 0 && key !== "PrintScreen")) return null;
   const ordered = MODIFIERS.filter((m) => mods.has(m));
   return [...ordered, key].join("+");
 }
@@ -112,6 +116,9 @@ export function keyboardEventToHotkey(event: KeyboardEvent): string | null {
   if (event.altKey) mods.push("Alt");
   if (event.shiftKey) mods.push("Shift");
   if (event.metaKey) mods.push("Win");
+  if (key === "PrintScreen") {
+    return normalizeHotkey([...mods, "PrintScreen"].join("+"));
+  }
   if (mods.length === 0) return null;
 
   let main: string | null = null;

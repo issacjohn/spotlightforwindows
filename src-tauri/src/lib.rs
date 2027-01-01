@@ -7,6 +7,7 @@ mod hotkey;
 mod icons;
 mod processes;
 mod reminders;
+mod screenshots;
 mod store;
 mod system;
 mod updates;
@@ -37,8 +38,10 @@ pub struct AppState {
     pub apps: Mutex<Option<Vec<apps::AppEntry>>>,
     pub icon_cache: icons::IconCache,
     pub reminders: Mutex<Vec<reminders::Reminder>>,
+    pub pending_capture: Mutex<Option<screenshots::PendingCapture>>,
     pub initial_hotkey: String,
     pub clipboard_hotkey: String,
+    pub screenshot_hotkey: String,
     pub hide_guard_until: AtomicU64,
     pub focused_at: AtomicU64,
 }
@@ -47,6 +50,7 @@ impl AppState {
     fn load() -> Self {
         let mut hotkey = "Win+Space".to_string();
         let mut clipboard_hotkey = "Alt+Shift+V".to_string();
+        let mut screenshot_hotkey = "PrintScreen".to_string();
         let mut hide_on_blur = true;
         let mut clipboard_enabled = true;
         if let Ok(raw) = fs::read_to_string(store::store_path()) {
@@ -59,6 +63,9 @@ impl AppState {
                     }
                     if let Some(h) = settings.get("clipboardHotkey").and_then(|v| v.as_str()) {
                         clipboard_hotkey = h.to_string();
+                    }
+                    if let Some(h) = settings.get("screenshotHotkey").and_then(|v| v.as_str()) {
+                        screenshot_hotkey = h.to_string();
                     }
                     if let Some(v) = settings.get("hideOnBlur").and_then(|v| v.as_bool()) {
                         hide_on_blur = v;
@@ -83,8 +90,10 @@ impl AppState {
             apps: Mutex::new(None),
             icon_cache: icons::IconCache::default(),
             reminders: Mutex::new(reminders::load_reminders()),
+            pending_capture: Mutex::new(None),
             initial_hotkey: hotkey,
             clipboard_hotkey,
+            screenshot_hotkey,
             hide_guard_until: AtomicU64::new(0),
             focused_at: AtomicU64::new(0),
         }
@@ -433,11 +442,20 @@ pub fn run() {
             clipboard::start_monitor(handle.clone());
             reminders::start_scheduler(handle.clone());
             apps::start_watcher(handle.clone());
-            let (hotkey_value, clipboard_hotkey) = {
+            let (hotkey_value, clipboard_hotkey, screenshot_hotkey) = {
                 let state = app.state::<AppState>();
-                (state.initial_hotkey.clone(), state.clipboard_hotkey.clone())
+                (
+                    state.initial_hotkey.clone(),
+                    state.clipboard_hotkey.clone(),
+                    state.screenshot_hotkey.clone(),
+                )
             };
-            hotkey::install(handle.clone(), &hotkey_value, &clipboard_hotkey);
+            hotkey::install(
+                handle.clone(),
+                &hotkey_value,
+                &clipboard_hotkey,
+                &screenshot_hotkey,
+            );
             store::append_log("app", &format!("SpotlightForWindows {} started", env!("CARGO_PKG_VERSION")));
 
             let autostart = std::env::args().any(|arg| arg == "--autostart");
@@ -447,6 +465,11 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Only the launcher window should hide-on-blur and close-to-tray.
+            // The screenshot overlay manages its own lifetime and closes for real.
+            if window.label() != "main" {
+                return;
+            }
             let app = window.app_handle();
             match event {
                 WindowEvent::CloseRequested { api, .. } => {
@@ -532,6 +555,11 @@ pub fn run() {
             updates::run_update_installer,
             hotkey::set_hotkey,
             hotkey::set_clipboard_hotkey,
+            hotkey::set_screenshot_hotkey,
+            screenshots::capture_screenshot,
+            screenshots::get_pending_capture,
+            screenshots::finish_screenshot,
+            screenshots::cancel_screenshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpotlightForWindows");

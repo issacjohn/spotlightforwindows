@@ -21,6 +21,21 @@ describe("hotkey normalization", () => {
     expect(normalizeHotkey("Ctrl+NotAKey")).toBeNull();
     expect(normalizeHotkey("")).toBeNull();
   });
+
+  it("supports bare PrintScreen for the screenshot feature", () => {
+    expect(normalizeHotkey("PrintScreen")).toBe("PrintScreen");
+    expect(normalizeHotkey("prtsc")).toBe("PrintScreen");
+    expect(normalizeHotkey("Ctrl+Shift+PrintScreen")).toBe("Ctrl+Shift+PrintScreen");
+    expect(normalizeHotkey("Ctrl+Shift+S")).toBe("Ctrl+Shift+S");
+    const event = {
+      key: "PrintScreen",
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    } as unknown as KeyboardEvent;
+    expect(keyboardEventToHotkey(event)).toBe("PrintScreen");
+  });
 });
 
 describe("hotkey display and capture", () => {

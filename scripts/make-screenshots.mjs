@@ -152,6 +152,40 @@ try {
   await page.fill(".search-input", "");
   await page.waitForTimeout(200);
   await shot("home-light");
+
+  // Screenshot editor (mock capture)
+  const overlay = await context.newPage();
+  await overlay.setViewportSize({ width: 1280, height: 720 });
+  await overlay.goto("http://127.0.0.1:1432/?screenshot=1", { waitUntil: "networkidle" });
+  await overlay.waitForSelector(".shot-canvas");
+  await overlay.waitForTimeout(600);
+  await overlay.mouse.move(100, 80);
+  await overlay.mouse.down();
+  await overlay.mouse.move(400, 250, { steps: 6 });
+  await overlay.mouse.move(850, 545, { steps: 8 });
+  await overlay.mouse.up();
+  await overlay.waitForSelector(".shot-toolbar");
+  await overlay.locator('.shot-tool-btn[aria-label="Arrow"]').click();
+  await overlay.mouse.move(760, 480);
+  await overlay.mouse.down();
+  await overlay.mouse.move(660, 400, { steps: 6 });
+  await overlay.mouse.move(560, 320, { steps: 6 });
+  await overlay.mouse.up();
+  await overlay.locator('.shot-color[aria-label="Color Amber"]').click();
+  await overlay.locator('.shot-tool-btn[aria-label="Rectangle"]').click();
+  await overlay.mouse.move(470, 300);
+  await overlay.mouse.down();
+  await overlay.mouse.move(760, 470, { steps: 8 });
+  await overlay.mouse.up();
+  await overlay.locator('.shot-tool-btn[aria-label="Text"]').click();
+  await overlay.mouse.click(150, 470);
+  await overlay.waitForSelector(".shot-text-input");
+  await overlay.keyboard.type("Quick crop + annotate");
+  await overlay.keyboard.press("Enter");
+  await overlay.waitForTimeout(250);
+  await overlay.screenshot({ path: path.join(outDir, "screenshot-tool.png") });
+  console.log("saved screenshot-tool");
+  await overlay.close();
 } finally {
   await browser.close();
   await server.close();

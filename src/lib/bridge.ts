@@ -114,6 +114,34 @@ const MOCK_PROCESSES = [
 const MOCK_PREVIEW_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=";
 
+const MOCK_SCREENSHOT_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101827"/><stop offset="0.55" stop-color="#1d2a44"/><stop offset="1" stop-color="#0b1220"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="720" fill="url(#bg)"/>
+  <circle cx="1080" cy="120" r="190" fill="#ffb62e" opacity="0.14"/>
+  <circle cx="170" cy="640" r="230" fill="#6cb6ff" opacity="0.12"/>
+  <rect x="120" y="110" width="680" height="430" rx="16" fill="#151a26" stroke="#303a52"/>
+  <rect x="120" y="110" width="680" height="44" rx="16" fill="#1e2536"/>
+  <circle cx="150" cy="132" r="6" fill="#ff5f57"/><circle cx="170" cy="132" r="6" fill="#febc2e"/><circle cx="190" cy="132" r="6" fill="#28c840"/>
+  <rect x="160" y="190" width="310" height="18" rx="9" fill="#e7eaf3" opacity="0.9"/>
+  <rect x="160" y="226" width="460" height="12" rx="6" fill="#8f98ae" opacity="0.7"/>
+  <rect x="160" y="252" width="400" height="12" rx="6" fill="#8f98ae" opacity="0.5"/>
+  <rect x="160" y="310" width="260" height="150" rx="12" fill="#24314a"/>
+  <rect x="440" y="310" width="320" height="70" rx="12" fill="#2b3a57"/>
+  <rect x="440" y="392" width="320" height="68" rx="12" fill="#22304a"/>
+  <rect x="850" y="200" width="300" height="360" rx="18" fill="#161c2a" stroke="#303a52"/>
+  <rect x="880" y="232" width="180" height="14" rx="7" fill="#e7eaf3" opacity="0.85"/>
+  <rect x="880" y="266" width="230" height="10" rx="5" fill="#8f98ae" opacity="0.6"/>
+  <rect x="880" y="292" width="200" height="10" rx="5" fill="#8f98ae" opacity="0.45"/>
+  <rect x="880" y="344" width="240" height="84" rx="12" fill="#ffb62e" opacity="0.16" stroke="#ffb62e" stroke-opacity="0.55"/>
+  <rect x="880" y="452" width="240" height="42" rx="10" fill="#24314a"/>
+  <text x="880" y="500" font-family="Segoe UI, sans-serif" font-size="14" fill="#c9d1e3">Preview desktop · 1280 × 720</text>
+</svg>`;
+const MOCK_SCREENSHOT_DATA_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(MOCK_SCREENSHOT_SVG)}`;
+
 const CLIP_KEY = "sfw:mock:clipboard";
 const STORE_KEY = "sfw:mock:store";
 
@@ -171,7 +199,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
     switch (cmd) {
       case "get_app_info":
         return {
-          version: "0.2.1",
+          version: "0.3.0",
           name: "SpotlightForWindows",
           platform: "browser-preview",
           dataDir: "C:\\Users\\issac\\AppData\\Roaming\\SpotlightForWindows",
@@ -210,8 +238,26 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
         const normalized = normalizeHotkey(raw);
         if (!normalized) throw new Error("That clipboard shortcut is not valid.");
         if (/(^|\+)win\+/i.test(normalized)) throw new Error("Clipboard shortcuts cannot use the Windows key.");
+        if (!normalized.includes("+")) throw new Error("Clipboard shortcuts need a modifier.");
         return normalized;
       }
+      case "set_screenshot_hotkey": {
+        const raw = String(a.accelerator ?? "").trim();
+        if (!raw) return "";
+        const normalized = normalizeHotkey(raw) ?? (/^print\s*screen$|^prtsc(r)?$/i.test(raw) ? "PrintScreen" : null);
+        if (!normalized) throw new Error("That screenshot shortcut is not valid.");
+        if (!normalized.includes("+") && normalized !== "PrintScreen") {
+          throw new Error("Without a modifier, only PrintScreen can be used for screenshots.");
+        }
+        return normalized;
+      }
+      case "capture_screenshot":
+      case "cancel_screenshot":
+        return null;
+      case "get_pending_capture":
+        return { dataUrl: MOCK_SCREENSHOT_DATA_URL, width: 1280, height: 720 };
+      case "finish_screenshot":
+        return "C:\\Users\\issac\\Pictures\\Screenshots\\Screenshot preview.png";
       case "set_startup":
       case "get_startup":
         return Boolean(a.enabled);
@@ -355,7 +401,7 @@ async function mockInvoke<T>(cmd: string, args?: Record<string, unknown>): Promi
         return "Preview mode — action simulated";
       case "get_diagnostics":
         return {
-          version: "0.2.1",
+          version: "0.3.0",
           dataDir: "C:\\Users\\issac\\AppData\\Roaming\\SpotlightForWindows",
           cacheDir: "C:\\Users\\issac\\AppData\\Local\\SpotlightForWindows\\cache",
           logPath: "C:\\Users\\issac\\AppData\\Roaming\\SpotlightForWindows\\logs\\app.log",

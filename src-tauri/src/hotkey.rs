@@ -12,7 +12,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT as W_MOD_ALT, MOD_CONTROL as W_MOD_CONTROL,
     MOD_NOREPEAT, MOD_SHIFT as W_MOD_SHIFT, MOD_WIN as W_MOD_WIN, VK_BACK, VK_DELETE, VK_DOWN,
     VK_END, VK_ESCAPE, VK_F1, VK_F24, VK_HOME, VK_INSERT, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
-    VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
+    VK_RIGHT, VK_SNAPSHOT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, PeekMessageW, PostThreadMessageW, SetWindowsHookExW,
@@ -26,8 +26,10 @@ const MOD_SHIFT: u8 = 4;
 const MOD_WIN: u8 = 8;
 const HOTKEY_ID: i32 = 0x5346;
 const CLIP_HOTKEY_ID: i32 = 0x5347;
+const SCREENSHOT_HOTKEY_ID: i32 = 0x5348;
 const WM_REGISTER_HOTKEY: u32 = WM_APP + 1;
 const WM_REGISTER_CLIP_HOTKEY: u32 = WM_APP + 2;
+const WM_REGISTER_SCREENSHOT_HOTKEY: u32 = WM_APP + 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HotkeyCombo {
@@ -70,6 +72,7 @@ fn key_display(vk: u32) -> String {
         return format!("F{}", vk - VK_F1 as u32 + 1);
     }
     match vk {
+        v if v == VK_SNAPSHOT as u32 => "PrintScreen".into(),
         v if v == VK_SPACE as u32 => "Space".into(),
         v if v == VK_RETURN as u32 => "Enter".into(),
         v if v == VK_ESCAPE as u32 => "Escape".into(),
@@ -132,6 +135,7 @@ fn parse_key(part: &str) -> Option<u32> {
         }
     }
     let vk = match lower.as_str() {
+        "printscreen" | "prtsc" | "prtscr" | "print" => VK_SNAPSHOT as u32,
         "space" | "spacebar" => VK_SPACE as u32,
         "enter" | "return" => VK_RETURN as u32,
         "esc" | "escape" => VK_ESCAPE as u32,
@@ -169,7 +173,7 @@ pub fn parse_hotkey(input: &str) -> Option<HotkeyCombo> {
         .map(|p| p.trim())
         .filter(|p| !p.is_empty())
         .collect();
-    if parts.len() < 2 {
+    if parts.is_empty() {
         return None;
     }
     let mut mods: u8 = 0;
@@ -203,17 +207,21 @@ pub fn parse_hotkey(input: &str) -> Option<HotkeyCombo> {
             return None;
         }
     }
-    if mods == 0 || vk.is_none() {
+    let Some(vk) = vk else {
+        return None;
+    };
+    // Bare keys are only allowed for PrintScreen (the default screenshot
+    // shortcut). Everything else needs at least one modifier.
+    if mods == 0 && vk != VK_SNAPSHOT as u32 {
         return None;
     }
-    Some(HotkeyCombo {
-        mods,
-        vk: vk.unwrap(),
-    })
+    Some(HotkeyCombo { mods, vk })
 }
 
 static APP_STORE: OnceLock<AppHandle> = OnceLock::new();
 static HOOK_COMBO: Mutex<Option<HotkeyCombo>> = Mutex::new(None);
+static SCREENSHOT_HOOK_COMBO: Mutex<Option<HotkeyCombo>> = Mutex::new(None);
+static SCREENSHOT_SWALLOW_UP: AtomicBool = AtomicBool::new(false);
 static MOD_STATE: AtomicU8 = AtomicU8::new(0);
 static HOOK_TRIGGERED: AtomicBool = AtomicBool::new(false);
 static SWALLOW_KEY_UP: AtomicBool = AtomicBool::new(false);
@@ -303,6 +311,40 @@ unsafe extern "system" fn keyboard_hook_proc(
                 }
             }
         }
+
+        // Screenshot hotkey (PrintScreen by default). This must be swallowed
+        // in the low-level hook because Windows' own Snipping Tool intercepts
+        // PrintScreen before RegisterHotKey ever sees it.
+        let shot = SCREENSHOT_HOOK_COMBO.lock().ok().and_then(|g| *g);
+        if let Some(combo) = shot {
+            if vk == combo.vk && is_down {
+                let already = SCREENSHOT_SWALLOW_UP.load(Ordering::SeqCst);
+                if already {
+                    return 1;
+                }
+                if MOD_STATE.load(Ordering::SeqCst) == combo.mods {
+                    SCREENSHOT_SWALLOW_UP.store(true, Ordering::SeqCst);
+                    if combo.mods != 0 {
+                        MOD_STATE.fetch_and(!combo.mods, Ordering::SeqCst);
+                    }
+                    if let Some(app) = APP_STORE.get() {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            if let Err(err) =
+                                crate::screenshots::start_capture(app, "region")
+                            {
+                                crate::store::append_log("screenshots", &err);
+                            }
+                        });
+                    }
+                    return 1;
+                }
+            } else if vk == combo.vk && is_up {
+                if SCREENSHOT_SWALLOW_UP.swap(false, Ordering::SeqCst) {
+                    return 1;
+                }
+            }
+        }
     }
     CallNextHookEx(ptr::null_mut(), code, wparam, lparam)
 }
@@ -339,10 +381,17 @@ fn spawn_register_thread() {
             if ret <= 0 {
                 break;
             }
-            if msg.message == WM_REGISTER_HOTKEY || msg.message == WM_REGISTER_CLIP_HOTKEY {
+            if matches!(
+                msg.message,
+                WM_REGISTER_HOTKEY | WM_REGISTER_CLIP_HOTKEY | WM_REGISTER_SCREENSHOT_HOTKEY
+            ) {
                 let pending = PENDING_REGISTER.lock().ok().and_then(|mut g| g.take());
                 if let Some(pending) = pending {
-                    let id = if pending.slot == 1 { CLIP_HOTKEY_ID } else { HOTKEY_ID };
+                    let id = match pending.slot {
+                        1 => CLIP_HOTKEY_ID,
+                        2 => SCREENSHOT_HOTKEY_ID,
+                        _ => HOTKEY_ID,
+                    };
                     let result = match pending.combo {
                         None => {
                             UnregisterHotKey(ptr::null_mut(), id);
@@ -366,6 +415,12 @@ fn spawn_register_thread() {
                         crate::toggle_launcher(app);
                     } else if msg.wParam as i32 == CLIP_HOTKEY_ID {
                         crate::show_launcher_window(app, Some("clipboard"), None);
+                    } else if msg.wParam as i32 == SCREENSHOT_HOTKEY_ID {
+                        if let Err(err) =
+                            crate::screenshots::start_capture(app.clone(), "region")
+                        {
+                            crate::store::append_log("screenshots", &err);
+                        }
                     }
                 }
             }
@@ -406,10 +461,10 @@ fn send_register_command(combo: Option<HotkeyCombo>, slot: u8) -> Result<(), Str
         });
     }
     unsafe {
-        let message = if slot == 1 {
-            WM_REGISTER_CLIP_HOTKEY
-        } else {
-            WM_REGISTER_HOTKEY
+        let message = match slot {
+            1 => WM_REGISTER_CLIP_HOTKEY,
+            2 => WM_REGISTER_SCREENSHOT_HOTKEY,
+            _ => WM_REGISTER_HOTKEY,
         };
         if PostThreadMessageW(tid, message, 0, 0) == 0 {
             return Err("Could not reach the hotkey service.".into());
@@ -486,12 +541,48 @@ pub fn apply_clipboard_hotkey(accelerator: &str) -> Result<String, String> {
     if combo.mods & MOD_WIN != 0 {
         return Err("Clipboard shortcuts cannot use the Windows key; pick a combination like Alt+Shift+V.".into());
     }
+    if combo.mods == 0 {
+        return Err("Clipboard shortcuts need a modifier; pick a combination like Alt+Shift+V.".into());
+    }
     send_register_command(Some(combo), 1)?;
     Ok(combo.canonical())
 }
 
+/// Register the global screenshot shortcut (PrintScreen by default). Bare
+/// PrintScreen is allowed; other bare keys are rejected.
+pub fn apply_screenshot_hotkey(accelerator: &str) -> Result<String, String> {
+    let trimmed = accelerator.trim();
+    SCREENSHOT_SWALLOW_UP.store(false, Ordering::SeqCst);
+    if trimmed.is_empty() {
+        if let Ok(mut guard) = SCREENSHOT_HOOK_COMBO.lock() {
+            *guard = None;
+        }
+        let _ = send_register_command(None, 2);
+        return Ok(String::new());
+    }
+    let combo = parse_hotkey(trimmed).ok_or_else(|| {
+        "That screenshot shortcut is not valid. Use PrintScreen or a modifier plus a key.".to_string()
+    })?;
+    if combo.mods == 0 && combo.vk != VK_SNAPSHOT as u32 {
+        return Err("Without a modifier, only PrintScreen can be used for screenshots.".into());
+    }
+    // Use the low-level hook so PrintScreen is captured before Windows opens
+    // the Snipping Tool overlay, and so modifier combos need no extra hotkey id.
+    ensure_keyboard_hook();
+    if let Ok(mut guard) = SCREENSHOT_HOOK_COMBO.lock() {
+        *guard = Some(combo);
+    }
+    let _ = send_register_command(None, 2);
+    Ok(combo.canonical())
+}
+
 /// Installs the global hotkey system and applies the saved shortcuts.
-pub fn install(app: AppHandle, initial_hotkey: &str, initial_clipboard_hotkey: &str) {
+pub fn install(
+    app: AppHandle,
+    initial_hotkey: &str,
+    initial_clipboard_hotkey: &str,
+    initial_screenshot_hotkey: &str,
+) {
     let _ = APP_STORE.set(app);
     spawn_register_thread();
     for _ in 0..20 {
@@ -502,6 +593,7 @@ pub fn install(app: AppHandle, initial_hotkey: &str, initial_clipboard_hotkey: &
     }
     let _ = apply_hotkey(initial_hotkey);
     let _ = apply_clipboard_hotkey(initial_clipboard_hotkey);
+    let _ = apply_screenshot_hotkey(initial_screenshot_hotkey);
 }
 
 #[tauri::command]
@@ -512,4 +604,9 @@ pub fn set_hotkey(accelerator: String) -> Result<String, String> {
 #[tauri::command]
 pub fn set_clipboard_hotkey(accelerator: String) -> Result<String, String> {
     apply_clipboard_hotkey(&accelerator)
+}
+
+#[tauri::command]
+pub fn set_screenshot_hotkey(accelerator: String) -> Result<String, String> {
+    apply_screenshot_hotkey(&accelerator)
 }

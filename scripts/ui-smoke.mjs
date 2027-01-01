@@ -297,8 +297,22 @@ async function main() {
       "help view opens",
     );
     check((await page.locator(".help-card").count()) >= 6, "help view shows shortcut and syntax cards");
+    check(
+      (await page.locator(".help-view").textContent())?.toLowerCase().includes("screenshot"),
+      "help view documents the screenshot tool",
+    );
     await page.keyboard.press("Escape");
     await page.waitForSelector(".search-input");
+    await clearQuery();
+
+    /* -------------------------- screenshot tools ---------------------- */
+    console.log("\n[screenshot commands]");
+    await page.fill(".search-input", "screenshot");
+    await page.waitForTimeout(350);
+    const shotTitles = await page.locator(".result-title").allTextContents();
+    check(shotTitles.includes("Screenshot"), "screenshot command appears in search");
+    check(shotTitles.includes("Capture Full Screen"), "full-screen capture command appears");
+    check(shotTitles.includes("Capture Window"), "window capture command appears");
     await clearQuery();
 
     /* --------------------------- emoji view --------------------------- */
@@ -403,6 +417,10 @@ async function main() {
     check(
       (await page.locator(".hotkey-current").nth(1).textContent())?.includes("Alt"),
       "clipboard hotkey shown in General",
+    );
+    check(
+      (await page.locator(".hotkey-current").nth(2).textContent())?.includes("PrintScreen"),
+      "screenshot hotkey shown in General",
     );
     await page.fill("#index-root-input", "D:\\Projects");
     await page.locator(".btn", { hasText: "Add" }).click();
@@ -587,6 +605,60 @@ async function main() {
     check(true, "note deleted after confirmation");
     await page.keyboard.press("Escape");
     await page.waitForSelector(".search-input");
+
+    /* ------------------------ screenshot overlay ---------------------- */
+    console.log("\n[screenshot overlay]");
+    const shotErrors = [];
+    const shotPage = await context.newPage();
+    shotPage.on("pageerror", (err) => shotErrors.push(err.message));
+    try {
+      await shotPage.goto(`${url}/?screenshot=1`, { waitUntil: "networkidle" });
+      await shotPage.waitForSelector(".shot-canvas");
+      await shotPage.waitForTimeout(450);
+      check((await shotPage.locator(".shot-hint").count()) === 1, "screenshot overlay shows selection hint");
+      await shotPage.mouse.move(240, 180);
+      await shotPage.mouse.down();
+      await shotPage.mouse.move(360, 280, { steps: 6 });
+      await shotPage.mouse.move(620, 460, { steps: 10 });
+      await shotPage.mouse.up();
+      await shotPage.waitForSelector(".shot-toolbar");
+      check((await shotPage.locator(".shot-tool-btn").count()) === 9, "screenshot toolbar has annotation tools");
+      check((await shotPage.locator(".shot-color").count()) === 6, "screenshot toolbar has color swatches");
+      await shotPage.locator('.shot-tool-btn[aria-label="Rectangle"]').click();
+      await shotPage.mouse.move(300, 240);
+      await shotPage.mouse.down();
+      await shotPage.mouse.move(430, 330, { steps: 6 });
+      await shotPage.mouse.up();
+      await shotPage.waitForTimeout(120);
+      check(
+        !(await shotPage.locator('.shot-icon-btn[aria-label="Undo"]').isDisabled()),
+        "drawing an annotation enables undo",
+      );
+      await shotPage.locator('.shot-tool-btn[aria-label="Text"]').click();
+      await shotPage.mouse.click(360, 380);
+      await shotPage.waitForSelector(".shot-text-input");
+      await shotPage.keyboard.type("Hello");
+      await shotPage.keyboard.press("Enter");
+      await shotPage.waitForTimeout(150);
+      await shotPage.locator('.shot-icon-btn[aria-label="Undo"]').click();
+      await shotPage.waitForTimeout(100);
+      check(
+        !(await shotPage.locator('.shot-icon-btn[aria-label="Undo"]').isDisabled()),
+        "undo removes only the last annotation",
+      );
+      await shotPage.locator('.shot-icon-btn[aria-label="Clear annotations"]').click();
+      await shotPage.waitForTimeout(100);
+      check(
+        await shotPage.locator('.shot-icon-btn[aria-label="Undo"]').isDisabled(),
+        "clear annotations empties the overlay",
+      );
+      await shotPage.keyboard.press("Escape");
+      await shotPage.waitForTimeout(100);
+      check(shotErrors.length === 0, `screenshot overlay has no page errors (${shotErrors.join("; ")})`);
+      await shot("09-screenshot-overlay");
+    } finally {
+      await shotPage.close().catch(() => {});
+    }
 
     /* --------------------------- persistence -------------------------- */
     console.log("\n[persistence]");

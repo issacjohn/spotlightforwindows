@@ -3,6 +3,7 @@ import type { AppData, Quicklink, Settings } from "./types";
 export const DEFAULT_SETTINGS: Settings = {
   hotkey: "Win+Space",
   clipboardHotkey: "Alt+Shift+V",
+  screenshotHotkey: "PrintScreen",
   theme: "dark",
   accent: "amber",
   hideOnBlur: true,

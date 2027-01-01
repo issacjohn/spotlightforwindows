@@ -36,6 +36,7 @@ export interface CustomCommand {
 export interface Settings {
   hotkey: string;
   clipboardHotkey: string;
+  screenshotHotkey: string;
   theme: ThemeMode;
   accent: AccentId;
   hideOnBlur: boolean;

@@ -65,6 +65,7 @@ export interface CommandContext {
   reindexFiles: () => void;
   checkUpdates: () => void;
   cancelPower: () => void;
+  screenshot: (mode: "region" | "screen" | "window") => void;
   system: (action: string) => void;
   windowAction: (action: string) => void;
 }
@@ -518,12 +519,30 @@ export function buildCommands(ctx: CommandContext): CommandSpec[] {
     },
     {
       id: "sys-screenshot",
-      title: "Take Screenshot",
-      subtitle: "Open the Windows snipping overlay",
-      keywords: "screenshot snip capture screen region",
+      title: "Screenshot",
+      subtitle: "Select a region, annotate, then copy or save — Lightshot-style",
+      keywords: "screenshot screen shot snip capture region annotate lightshot print screen",
       icon: Scissors,
       group: "system",
-      run: () => ctx.system("snipping-tool"),
+      run: () => ctx.screenshot("region"),
+    },
+    {
+      id: "sys-screenshot-screen",
+      title: "Capture Full Screen",
+      subtitle: "Capture the whole desktop, copy to clipboard and save PNG",
+      keywords: "screenshot full screen capture desktop monitor all screens",
+      icon: Monitor,
+      group: "system",
+      run: () => ctx.screenshot("screen"),
+    },
+    {
+      id: "sys-screenshot-window",
+      title: "Capture Window",
+      subtitle: "Capture the previous active window, copy and save PNG",
+      keywords: "screenshot window capture active app",
+      icon: AppWindow,
+      group: "system",
+      run: () => ctx.screenshot("window"),
     },
     {
       id: "sys-task-manager",

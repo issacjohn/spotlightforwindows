@@ -70,7 +70,7 @@ fn escape_xml(value: &str) -> String {
         .collect()
 }
 
-fn show_toast(title: &str, body: &str) -> Result<(), String> {
+pub fn show_toast(title: &str, body: &str) -> Result<(), String> {
     let xml = format!(
         "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
         escape_xml(title),

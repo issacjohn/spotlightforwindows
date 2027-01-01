@@ -6,6 +6,20 @@ export interface ReleaseHighlights {
 }
 
 export const RELEASE_HIGHLIGHTS: Record<string, ReleaseHighlights> = {
+  "0.3.0": {
+    version: "0.3.0",
+    title: "What's new in v0.3.0",
+    summary: "Lightshot-style screenshots are built in — press PrintScreen, drag, annotate, then copy or save.",
+    highlights: [
+      "Press PrintScreen anywhere for a Lightshot-style region screenshot",
+      "Drag to select with a pixel loupe and live size readout",
+      "Annotate with pencil, line, arrow, rectangle, ellipse, highlighter, text and pixelate tools",
+      "Pick from six colors, undo or clear annotations, and adjust anything before exporting",
+      "Copy to the clipboard (Ctrl+C) or save a PNG to Pictures\\Screenshots (Ctrl+S)",
+      "Also capture the full screen or previous window from the launcher, with a configurable screenshot hotkey",
+      "Includes v0.2.1's automatic Start Menu app refresh — no restart needed after installing an app",
+    ],
+  },
   "0.2.1": {
     version: "0.2.1",
     title: "What's new in v0.2.1",

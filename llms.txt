@@ -1,0 +1,57 @@
+# SpotlightForWindows
+
+> SpotlightForWindows is a free, open-source, local-first Spotlight/Raycast-style launcher and command bar for Windows 10 and 11, built with Tauri 2, Rust and React. No account, no telemetry, no AI subscription.
+
+SpotlightForWindows lives in the system tray and opens with a global shortcut (Win+Space by default). From one keyboard-first search bar it launches Start Menu apps (with real Windows icons), finds files, previews files with F3, runs commands, calculates, converts units and currencies, keeps clipboard history for text/images/files, captures and annotates screenshots (Lightshot-style), manages windows, sets reminders and timers, and more. Everything is stored locally on the user's PC.
+
+## Features
+
+- App launcher: every Start Menu app (Win32 and UWP) with real icons, recents and usage-aware ranking; newly installed apps appear automatically.
+- File search: cached local index of default folders or custom folders, real file/folder icons, F3 previews for text/images/PDFs, Open with, Copy path, Reveal and Move to Recycle Bin.
+- Search scopes and filters: `app:`, `cmd:`, `file:`, `clip:`, `snip:`, `note:`, `link:`, `ps` process search, `ext:pdf`, `in:downloads`, `type:image`, `modified:7d`.
+- Screenshots: Lightshot-style region capture on `PrintScreen` with pixel loupe, arrow, line, pencil, rectangle, ellipse, highlighter, text, pixelate, six colors, undo/clear, copy to clipboard (`Ctrl+C`) or save PNG to `Pictures\Screenshots` (`Ctrl+S`); full-screen and previous-window capture from the launcher; configurable screenshot hotkey.
+- Clipboard history: text, images and file lists with preview, pin, delete, clear unpinned, quick-paste hotkey (`Alt+Shift+V`); entries marked private by password managers are skipped.
+- Calculator and conversions: expressions, units, live currency conversion (12-hour cache), inline color and Unix timestamp tools.
+- Reminders, timers and scheduled power: `timer 5m`, `remind me in 20 minutes to stretch`, `shutdown in 30 minutes`, `cancel shutdown`, with Windows notifications.
+- Windows Settings search: jump directly to Wi-Fi, Display, Bluetooth, Default Apps and more.
+- Media and volume controls via keyboard media keys.
+- Process search: `ps chrome` lists matching processes with memory use and can end tasks after confirmation.
+- Custom commands: user-defined `.bat`, `.exe`, `.ps1` scripts or `ps:` command lines runnable by name or keyword.
+- Snippets, quicklinks, notes, emoji picker, window snapping/switcher, system actions, developer toolbox (UUID, Base64, hashes, JSON, timestamps, colors, password, JWT, case, text stats).
+- Help and onboarding: `?` or `help` opens the shortcut guide; first-run tour and What's New after updates.
+- Diagnostics: health snapshot with memory use, hotkey ownership, index status, recent logs, test notification, and clipboard JSON backup/restore.
+- Themes and accessibility: dark/light/system, five accent colors, focus-trapped modals, reduced-motion support.
+
+## How it works
+
+- Tauri 2 desktop shell (NSIS per-user installer), Rust backend, React 19 + TypeScript + Vite frontend.
+- Rust handles the Windows low-level hotkey hooks and RegisterHotKey shortcuts, Start Menu scanning through the shell AppsFolder, disk-cached app/file indexes, icon extraction via `IShellItemImageFactory`, GDI screen capture, clipboard monitoring via clipboard sequence numbers and Win32 clipboard formats, window enumeration/actions, process listing and system actions.
+- Screenshot overlay runs in a dedicated borderless Tauri window using an HTML canvas editor; selection and annotations are exported to PNG and sent to Rust for clipboard copy and/or saving.
+- All data stays local: settings, notes, snippets, quicklinks, reminders, clipboard history/images live under `%APPDATA%\SpotlightForWindows`; index caches live under `%LOCALAPPDATA%\SpotlightForWindows\cache`.
+- Network access only for GitHub update checks and optional currency rates.
+
+## Install / Download
+
+- Latest release (always): https://github.com/issacjohn/spotlightforwindows/releases/latest
+- Download the `SpotlightForWindows_*_x64-setup.exe` asset, run it (per-user, no administrator rights needed), then press `Win+Space`.
+- Default shortcuts: `Win+Space` launcher, `Alt+Shift+V` clipboard history, `PrintScreen` screenshot editor.
+- The installer is not code-signed yet, so Windows SmartScreen may show a warning on first launch.
+
+## Links
+
+- GitHub repository: https://github.com/issacjohn/spotlightforwindows
+- README: https://github.com/issacjohn/spotlightforwindows/blob/main/README.md
+- Release notes: https://github.com/issacjohn/spotlightforwindows/releases/latest
+- Design system: https://github.com/issacjohn/spotlightforwindows/blob/main/docs/DESIGN.md
+- Screenshots: https://github.com/issacjohn/spotlightforwindows/tree/main/docs/screenshots
+- License (MIT): https://github.com/issacjohn/spotlightforwindows/blob/main/LICENSE
+
+## Limits
+
+- No AI features; intentionally skipped.
+- No public plugin/extension SDK; custom commands cover scripts and `.bat`/`.ps1`/`.exe` workflows.
+- Screenshot editor is local-only: no one-click upload/share link; use Copy or Save.
+- Inline file previews cover text, images and PDFs; Office documents open in their default app.
+- File index caps at about 90,000 entries and refreshes on cache TTL, manual reindex or folder changes.
+- Reminders/timers require Windows notifications to be enabled for SpotlightForWindows.
+- Code signing is not configured yet.

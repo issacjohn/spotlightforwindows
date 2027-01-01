@@ -1,6 +1,6 @@
 [package]
 name = "spotlightforwindows"
-version = "0.2.1"
+version = "0.3.0"
 description = "A blazing-fast, completely free Spotlight-style launcher and command bar for Windows."
 authors = ["Issac John"]
 license = "MIT"
@@ -44,6 +44,7 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_ProcessStatus",
+  "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",

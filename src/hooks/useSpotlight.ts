@@ -203,7 +203,7 @@ export function useSpotlight() {
   const [ready, setReady] = useState(false);
   const [data, setData] = useState<AppData>(DEFAULT_APP_DATA);
   const [appInfo, setAppInfo] = useState<AppInfo>({
-    version: "0.2.1",
+    version: "0.3.0",
     name: "SpotlightForWindows",
     platform: "windows",
     dataDir: "",
@@ -339,6 +339,25 @@ export function useSpotlight() {
                 err instanceof Error
                   ? `Clipboard shortcut unavailable: ${err.message}`
                   : "Clipboard shortcut unavailable.",
+              );
+            }
+          });
+        void invoke<string>("set_screenshot_hotkey", {
+          accelerator: merged.settings.screenshotHotkey,
+        })
+          .then((normalized) => {
+            if (cancelled) return;
+            setData((d) => ({
+              ...d,
+              settings: { ...d.settings, screenshotHotkey: normalized },
+            }));
+          })
+          .catch((err: unknown) => {
+            if (!cancelled) {
+              notify(
+                err instanceof Error
+                  ? `Screenshot shortcut unavailable: ${err.message}`
+                  : "Screenshot shortcut unavailable.",
               );
             }
           });
@@ -1032,6 +1051,31 @@ export function useSpotlight() {
     [notify, updateSettings],
   );
 
+  const changeScreenshotHotkey = useCallback(
+    async (accelerator: string): Promise<string> => {
+      const normalized = await invoke<string>("set_screenshot_hotkey", { accelerator });
+      updateSettings({ screenshotHotkey: normalized });
+      notify(
+        normalized
+          ? `Screenshot shortcut set to ${normalized.split("+").join(" + ")}`
+          : "Screenshot shortcut disabled",
+      );
+      return normalized;
+    },
+    [notify, updateSettings],
+  );
+
+  const captureScreenshot = useCallback(
+    async (mode: "region" | "screen" | "window") => {
+      try {
+        await invoke("capture_screenshot", { mode });
+      } catch (err) {
+        notify(err instanceof Error ? err.message : "Could not start the screenshot.");
+      }
+    },
+    [notify],
+  );
+
   const applyHideOnBlur = useCallback(
     async (enabled: boolean) => {
       updateSettings({ hideOnBlur: enabled });
@@ -1408,6 +1452,7 @@ export function useSpotlight() {
       void checkUpdates(true);
     },
     cancelPower: () => void cancelPower(),
+    screenshot: (mode: "region" | "screen" | "window") => void captureScreenshot(mode),
     system: (action: string) => void runSystemAction(action),
     windowAction: (action: string) => void runWindowAction(action),
   };
@@ -2432,6 +2477,8 @@ export function useSpotlight() {
     updateSettings,
     changeHotkey,
     changeClipboardHotkey,
+    changeScreenshotHotkey,
+    captureScreenshot,
     applyHideOnBlur,
     applyClipboardEnabled,
     applyStartAtLogin,

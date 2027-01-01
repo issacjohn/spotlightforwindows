@@ -359,6 +359,154 @@ function ClipboardHotkeySetting({ spot }: { spot: Spotlight }) {
   );
 }
 
+/* ------------------------- Screenshot hotkey ------------------------ */
+function ScreenshotHotkeySetting({ spot }: { spot: Spotlight }) {
+  const current = spot.data.settings.screenshotHotkey;
+  const [recording, setRecording] = useState(false);
+  const [draft, setDraft] = useState(current);
+  const [manual, setManual] = useState(current);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setDraft(current);
+    setManual(current);
+  }, [current]);
+
+  const apply = async (accelerator: string) => {
+    setError("");
+    const trimmed = accelerator.trim();
+    if (trimmed) {
+      const normalized = normalizeHotkey(trimmed) ?? (/^print\s*screen$|^prtsc(r)?$/i.test(trimmed) ? "PrintScreen" : null);
+      if (!normalized) {
+        setError("Use PrintScreen or a modifier plus a key, like Ctrl+Shift+S.");
+        return;
+      }
+      if (!normalized.includes("+") && normalized !== "PrintScreen") {
+        setError("Without a modifier, only PrintScreen can be used for screenshots.");
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      const normalized = await spot.changeScreenshotHotkey(trimmed);
+      setDraft(normalized);
+      setManual(normalized);
+      setRecording(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not set the screenshot shortcut.");
+      setRecording(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!recording) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setRecording(false);
+        setError("");
+        return;
+      }
+      if (["Control", "Alt", "Shift", "Meta", "OS"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const combo = keyboardEventToHotkey(event);
+      if (!combo) {
+        setError("Press PrintScreen, or hold a modifier and press another key.");
+        return;
+      }
+      void apply(combo);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  });
+
+  return (
+    <div className="settings-card">
+      <div className="settings-card-head">
+        <div>
+          <h2 className="settings-card-title">Screenshot hotkey</h2>
+          <p className="settings-card-desc">
+            Press this shortcut anywhere to capture a region, annotate it and copy or save it.
+            PrintScreen is the default; leave empty to disable it.
+          </p>
+        </div>
+        <div className="hotkey-current">
+          {draft ? <HotkeyPills hotkey={draft} /> : <span className="hotkey-disabled">Disabled</span>}
+        </div>
+      </div>
+      <div className="hotkey-actions">
+        <button
+          type="button"
+          className={`btn btn-small ${recording ? "btn-recording" : "btn-primary"}`}
+          disabled={busy}
+          onClick={() => {
+            setRecording((r) => !r);
+            setError("");
+          }}
+        >
+          <Keyboard size={14} />
+          {recording ? "Listening… press keys" : "Record shortcut"}
+        </button>
+        <button
+          type="button"
+          className="btn btn-ghost btn-small"
+          disabled={busy || !draft}
+          onClick={() => void apply("")}
+        >
+          Disable
+        </button>
+        {recording && (
+          <span className="recording-hint">
+            Press PrintScreen or a new shortcut · <Kbd>Esc</Kbd> to cancel
+          </span>
+        )}
+      </div>
+      <div className="manual-hotkey-row">
+        <span className="field-label">Or type a shortcut</span>
+        <div className="manual-hotkey-input-row">
+          <input
+            className="tool-input"
+            value={manual}
+            onChange={(event) => setManual(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                void apply(manual);
+              }
+            }}
+            placeholder="PrintScreen or Ctrl+Shift+S"
+            spellCheck={false}
+            aria-label="Screenshot shortcut text"
+          />
+          <button
+            type="button"
+            className="btn btn-ghost btn-small"
+            disabled={busy}
+            onClick={() => void apply(manual)}
+          >
+            Apply
+          </button>
+        </div>
+      </div>
+      {error && (
+        <div className="inline-error">
+          <TriangleAlert size={14} />
+          {error}
+        </div>
+      )}
+      <p className="setting-note">
+        A light shot is also available from the launcher: type <strong>screenshot</strong> and choose
+        region, full screen or window.
+      </p>
+    </div>
+  );
+}
+
 /* ---------------------------- General ------------------------------ */
 function GeneralSection({ spot }: { spot: Spotlight }) {
   const settings = spot.data.settings;
@@ -383,6 +531,7 @@ function GeneralSection({ spot }: { spot: Spotlight }) {
     <div className="settings-section">
       <HotkeySetting spot={spot} />
       <ClipboardHotkeySetting spot={spot} />
+      <ScreenshotHotkeySetting spot={spot} />
 
       <div className="settings-card">
         <h2 className="settings-card-title">Behavior</h2>

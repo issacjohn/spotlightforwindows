@@ -4,10 +4,14 @@ import "@fontsource-variable/geist";
 import "@fontsource-variable/geist-mono";
 import "./styles.css";
 import App from "./App";
+import ScreenshotOverlay from "./components/ScreenshotOverlay";
 import logoUrl from "../assets/logo.svg";
 import { invoke, isTauri } from "./lib/bridge";
 
-if (!isTauri) {
+const screenshotMode =
+  new URLSearchParams(window.location.search).get("screenshot") === "1";
+
+if (!isTauri && !screenshotMode) {
   document.documentElement.classList.add("preview");
 }
 
@@ -59,7 +63,7 @@ class ErrorBoundary extends React.Component<
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <ErrorBoundary>
-      <App />
+      {screenshotMode ? <ScreenshotOverlay /> : <App />}
     </ErrorBoundary>
   </React.StrictMode>,
 );
